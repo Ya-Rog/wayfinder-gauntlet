@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
@@ -20,6 +22,12 @@ STANDARD_FILES = (".wayfinder/map.md", ".wayfinder/answer-key.md")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SCHEMA_VERSION = 1
 OUTPUT_LIMIT = 12_000
+MACHINE_VERIFICATION_TYPES = {"automated_test", "command", "static_analysis"}
+ARTIFACT_VERIFICATION_TYPES = {"manual_observation", "artifact_inspection"}
+MUTATING_COMMANDS = {
+    "init", "prepare", "submit", "review-record", "accept", "integrate",
+    "evidence-record", "finalize",
+}
 
 
 class GauntletError(RuntimeError):
@@ -104,6 +112,29 @@ def atomic_write_json(path: Path, value: Any) -> None:
             os.unlink(temporary)
 
 
+@contextmanager
+def registry_lock(repo: Path, run_id: str) -> Iterable[None]:
+    """Не допустить одновременной записи одного запуска и всегда снять свою блокировку."""
+
+    lock = manifest_path(repo, run_id).with_name("registry.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as exc:
+        raise GauntletError(f"Реестр запуска {run_id} уже изменяется другой командой") from exc
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps({"pid": os.getpid(), "created_at": now()}, ensure_ascii=False))
+            stream.flush()
+            os.fsync(stream.fileno())
+        yield
+    finally:
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def manifest_path(repo: Path, run_id: str) -> Path:
     validate_id(run_id, "идентификатор запуска")
     return repo / ".gauntlet" / "runs" / run_id / "manifest.json"
@@ -137,6 +168,41 @@ def main_status(repo: Path) -> str:
         ":(exclude).gauntlet/**",
     )
     return result.stdout
+
+
+def worktree_status(repo: Path) -> str:
+    return git(repo, "status", "--porcelain=v2", "--untracked-files=all").stdout
+
+
+def tree_fingerprint(repo: Path) -> str:
+    """Снимок индекса, рабочего дерева и содержимого всех неотслеживаемых файлов."""
+
+    digest = hashlib.sha256()
+    for argv in (
+        ("status", "--porcelain=v2", "-z", "--untracked-files=all"),
+        ("diff", "--binary", "--no-ext-diff"),
+        ("diff", "--cached", "--binary", "--no-ext-diff"),
+    ):
+        completed = git(repo, *argv, text=False)
+        digest.update(completed.stdout)
+        digest.update(b"\0")
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z").stdout
+    for relative in sorted(item for item in untracked.split("\0") if item):
+        path = repo / relative
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        if path.is_symlink():
+            digest.update(os.readlink(path).encode("utf-8", "surrogateescape"))
+        elif path.is_file():
+            digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def assert_unchanged_after_commands(worktree: Path, before: str, label: str) -> None:
+    after = tree_fingerprint(worktree)
+    if after != before:
+        raise GauntletError(f"{label} изменили индекс или рабочее дерево:\n{worktree_status(worktree)}")
 
 
 def hash_parts(parts: Iterable[tuple[str, bytes]]) -> str:
@@ -187,11 +253,46 @@ def assert_clean_standard_at_init(repo: Path, head: str) -> str:
     return current
 
 
+def load_wayfinder_validator() -> Any:
+    validator_path = (
+        Path(__file__).resolve().parents[2]
+        / "wayfinder-clarify"
+        / "scripts"
+        / "validate_standard.py"
+    )
+    if not validator_path.is_file():
+        raise GauntletError(f"Не найден соседний валидатор Wayfinder: {validator_path}")
+    spec = importlib.util.spec_from_file_location("wayfinder_validate_standard", validator_path)
+    if spec is None or spec.loader is None:
+        raise GauntletError(f"Не удалось загрузить валидатор Wayfinder: {validator_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def validate_frozen_standard(repo: Path) -> dict[str, Any]:
+    module = load_wayfinder_validator()
+    map_text = (repo / STANDARD_FILES[0]).read_text(encoding="utf-8-sig")
+    key_text = (repo / STANDARD_FILES[1]).read_text(encoding="utf-8-sig")
+    result = module.validate_standard(map_text, key_text)
+    if not result.get("valid"):
+        errors = "; ".join(
+            f"{item.get('code')}: {item.get('message')}" for item in result.get("errors", [])
+        )
+        raise GauntletError("Стандарт Wayfinder невалиден или не подтверждён: " + errors)
+    standard = result.get("manifest")
+    if not isinstance(standard, dict):
+        standard, error = module.extract_manifest(key_text)
+        if error or not isinstance(standard, dict):
+            raise GauntletError("Валидатор не вернул машинный манифест стандарта")
+    return standard
+
+
 def guard(repo: Path, manifest: dict[str, Any]) -> None:
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
-    if head != manifest["baseline_sha"]:
+    if head != manifest["run_baseline_sha"]:
         raise GauntletError(
-            f"Изменился HEAD главного рабочего дерева: ожидался {manifest['baseline_sha']}, получен {head}"
+            f"Изменился HEAD главного рабочего дерева: ожидался {manifest['run_baseline_sha']}, получен {head}"
         )
     current_hash = standard_hash_worktree(repo)
     if current_hash != manifest["standard_hash"]:
@@ -266,7 +367,7 @@ def reachable(tasks: dict[str, dict[str, Any]], source: str, target: str) -> boo
     return False
 
 
-def validate_plan(raw: Any) -> dict[str, Any]:
+def validate_plan(raw: Any, standard: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise GauntletError("Корень plan.json должен быть объектом")
     tests = validate_commands(raw.get("tests", []), "tests")
@@ -277,7 +378,7 @@ def validate_plan(raw: Any) -> dict[str, Any]:
     criteria_raw = raw.get("criteria")
     if not isinstance(criteria_raw, list) or not criteria_raw:
         raise GauntletError("criteria должен быть непустым массивом")
-    criteria: list[dict[str, str]] = []
+    criteria: list[dict[str, Any]] = []
     criterion_ids: set[str] = set()
     for item in criteria_raw:
         if not isinstance(item, dict):
@@ -293,6 +394,29 @@ def validate_plan(raw: Any) -> dict[str, Any]:
             raise GauntletError(f"Критерий {criterion_id} не имеет описания")
         criterion_ids.add(criterion_id)
         criteria.append({"id": criterion_id, "description": description.strip()})
+
+    standard_criteria = standard.get("criteria")
+    if not isinstance(standard_criteria, list):
+        raise GauntletError("Валидный стандарт не содержит criteria")
+    frozen_by_id = {item["id"]: item for item in standard_criteria if isinstance(item, dict) and "id" in item}
+    if criterion_ids != set(frozen_by_id):
+        raise GauntletError(
+            "Множество критериев plan.json должно точно совпадать с answer-key manifest: "
+            f"plan={sorted(criterion_ids)}, standard={sorted(frozen_by_id)}"
+        )
+    for criterion in criteria:
+        frozen = frozen_by_id[criterion["id"]]
+        criterion["decision_ids"] = list(frozen["decision_ids"])
+        criterion["verification"] = json.loads(json.dumps(frozen["verification"], ensure_ascii=False))
+
+    if "exclusions" not in raw:
+        raise GauntletError("plan.json обязан содержать exclusions")
+    if "stop_conditions" not in raw:
+        raise GauntletError("plan.json обязан содержать stop_conditions")
+    exclusions = validate_string_list(raw["exclusions"], "exclusions")
+    stop_conditions = validate_string_list(raw["stop_conditions"], "stop_conditions")
+    if not stop_conditions:
+        raise GauntletError("stop_conditions должен содержать хотя бы одно условие остановки")
 
     tasks_raw = raw.get("tasks")
     if not isinstance(tasks_raw, list) or not tasks_raw:
@@ -391,6 +515,8 @@ def validate_plan(raw: Any) -> dict[str, Any]:
     return {
         "tests": tests,
         "test_timeout_seconds": timeout,
+        "exclusions": exclusions,
+        "stop_conditions": stop_conditions,
         "criteria": criteria,
         "tasks": [tasks[task_id] for task_id in tasks],
     }
@@ -472,7 +598,7 @@ def assert_task_worktree_clean(task: dict[str, Any]) -> Path:
 
 
 def changed_paths(repo: Path, base: str, commit: str) -> list[str]:
-    result = git(repo, "diff", "--name-only", "-z", base, commit)
+    result = git(repo, "diff", "--no-renames", "--name-only", "-z", base, commit)
     return [item for item in result.stdout.split("\0") if item]
 
 
@@ -494,8 +620,9 @@ def cmd_init(args: argparse.Namespace) -> None:
         raise GauntletError("Главное рабочее дерево должно быть чистым вне .gauntlet:\n" + status)
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
     standard_hash = assert_clean_standard_at_init(repo, head)
+    standard = validate_frozen_standard(repo)
     plan_path = Path(args.plan).resolve()
-    plan = validate_plan(read_json(plan_path))
+    plan = validate_plan(read_json(plan_path), standard)
     plan_hash = hashlib.sha256(
         json.dumps(plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -517,10 +644,17 @@ def cmd_init(args: argparse.Namespace) -> None:
         "state": "active",
         "created_at": now(),
         "repo": str(repo),
-        "baseline_sha": head,
+        "discovery_sha": standard["source"]["git_sha"],
+        "run_baseline_sha": head,
         "main_status": status,
         "standard_files": list(STANDARD_FILES),
         "standard_hash": standard_hash,
+        "standard_id": standard["standard_id"],
+        "revision": standard["revision"],
+        "criteria": plan["criteria"],
+        "standard_revision": standard["revision"],
+        "standard_criteria": plan["criteria"],
+        "observable_contract": standard["observable_contract"],
         "plan_hash": plan_hash,
         "plan": plan,
         "tasks": tasks,
@@ -535,7 +669,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         "final_test_runs": [],
     }
     atomic_write_json(path, manifest)
-    print(json.dumps({"run_id": args.run_id, "baseline_sha": head, "standard_hash": standard_hash}, ensure_ascii=False))
+    print(json.dumps({"run_id": args.run_id, "run_baseline_sha": head, "standard_hash": standard_hash}, ensure_ascii=False))
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -545,7 +679,8 @@ def cmd_status(args: argparse.Namespace) -> None:
     summary = {
         "run_id": manifest["run_id"],
         "state": manifest["state"],
-        "baseline_sha": manifest["baseline_sha"],
+        "discovery_sha": manifest["discovery_sha"],
+        "run_baseline_sha": manifest["run_baseline_sha"],
         "standard_hash": manifest["standard_hash"],
         "integration": manifest["integration"],
         "tasks": [{"id": task["id"], "state": task["state"]} for task in manifest["tasks"]],
@@ -568,7 +703,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     dependencies = [task_by_id(manifest, value) for value in task["spec"]["depends_on"]]
     if any(item["state"] != "integrated" for item in dependencies):
         raise GauntletError("Не все предшественники интегрированы")
-    base = manifest["integration"]["head"] if dependencies else manifest["baseline_sha"]
+    base = manifest["integration"]["head"] if dependencies else manifest["run_baseline_sha"]
     for dependency in dependencies:
         if not is_ancestor(repo, dependency["integration_sha"], base):
             raise GauntletError(f"Исходный SHA не содержит предшественника {dependency['id']}")
@@ -586,12 +721,12 @@ def cmd_prepare(args: argparse.Namespace) -> None:
             "builder": args.builder,
             "branch": branch,
             "worktree": str(worktree.resolve()),
-            "base_sha": base,
+            "task_base_sha": base,
             "prepared_at": now(),
         }
     )
     atomic_write_json(path, manifest)
-    print(json.dumps({"task": task["id"], "branch": branch, "worktree": str(worktree), "base_sha": base}, ensure_ascii=False))
+    print(json.dumps({"task": task["id"], "branch": branch, "worktree": str(worktree), "task_base_sha": base}, ensure_ascii=False))
 
 
 def cmd_submit(args: argparse.Namespace) -> None:
@@ -606,11 +741,11 @@ def cmd_submit(args: argparse.Namespace) -> None:
     branch_head = git(worktree, "rev-parse", "HEAD").stdout.strip()
     if branch_head != commit:
         raise GauntletError(f"Коммит {commit} не является HEAD рабочего дерева задачи ({branch_head})")
-    if not is_ancestor(repo, task["base_sha"], commit):
+    if not is_ancestor(repo, task["task_base_sha"], commit):
         raise GauntletError("Кандидат не происходит от назначенного исходного SHA")
     if standard_hash_commit(repo, commit) != manifest["standard_hash"]:
         raise GauntletError("Кандидат изменяет замороженный стандарт .wayfinder")
-    changed = changed_paths(repo, task["base_sha"], commit)
+    changed = changed_paths(repo, task["task_base_sha"], commit)
     if not changed:
         raise GauntletError("Кандидат не содержит изменений")
     forbidden = [
@@ -620,17 +755,24 @@ def cmd_submit(args: argparse.Namespace) -> None:
     ]
     if forbidden:
         raise GauntletError(f"Кандидат вышел за разрешённые пути: {forbidden}")
+    before_tests = tree_fingerprint(worktree)
     records = execute_tests(
         test_commands(manifest, task), worktree, manifest["plan"]["test_timeout_seconds"]
     )
     submission = {
         "sha": commit,
-        "base_sha": task["base_sha"],
+        "task_base_sha": task["task_base_sha"],
         "changed_paths": changed,
         "test_runs": records,
         "submitted_at": now(),
     }
     task["submissions"].append(submission)
+    try:
+        assert_unchanged_after_commands(worktree, before_tests, "Проверки кандидата")
+    except GauntletError:
+        submission["tree_mutated"] = True
+        atomic_write_json(path, manifest)
+        raise
     if not tests_pass(records):
         atomic_write_json(path, manifest)
         raise GauntletError("Проверки кандидата не прошли")
@@ -667,8 +809,7 @@ def cmd_review_record(args: argparse.Namespace) -> None:
         raise GauntletError(f"Задача не ожидает проверки: {task['state']}")
     if args.reviewer == task["builder"]:
         raise GauntletError("Создатель не может быть критиком собственной задачи")
-    used_sessions = {review["critic_session"] for item in manifest["tasks"] for review in item["reviews"]}
-    if args.critic_session in used_sessions:
+    if args.critic_session in used_critic_sessions(manifest):
         raise GauntletError("Сеанс критика уже использовался; требуется свежий сеанс")
     worktree = assert_task_worktree_clean(task)
     if git(worktree, "rev-parse", "HEAD").stdout.strip() != task["submitted_sha"]:
@@ -713,6 +854,58 @@ def cmd_accept(args: argparse.Namespace) -> None:
     print(json.dumps({"task": task["id"], "sha": task["submitted_sha"], "state": "accepted"}, ensure_ascii=False))
 
 
+def assignment_payload(manifest: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    if not task.get("worktree") or not task.get("task_base_sha"):
+        raise GauntletError("Сначала подготовьте рабочее дерево задачи")
+    criteria = [
+        criterion_by_id(manifest, criterion_id) for criterion_id in task["spec"]["criteria"]
+    ]
+    return {
+        "run_id": manifest["run_id"],
+        "task": task["id"],
+        "worktree": str(Path(task["worktree"]).resolve()),
+        "task_base_sha": task["task_base_sha"],
+        "allowed_paths": task["spec"]["allowed_paths"],
+        "observable_contract": manifest["observable_contract"],
+        "criteria": criteria,
+        "tests": test_commands(manifest, task),
+        "exclusions": manifest["plan"]["exclusions"],
+        "stop_conditions": manifest["plan"]["stop_conditions"],
+    }
+
+
+def cmd_assignment(args: argparse.Namespace) -> None:
+    repo = discover_repo(args.repo)
+    _, manifest = load_manifest(repo, args.run_id)
+    guard(repo, manifest)
+    print(json.dumps(assignment_payload(manifest, task_by_id(manifest, args.task)), ensure_ascii=False, indent=2))
+
+
+def cmd_review_packet(args: argparse.Namespace) -> None:
+    repo = discover_repo(args.repo)
+    _, manifest = load_manifest(repo, args.run_id)
+    guard(repo, manifest)
+    task = task_by_id(manifest, args.task)
+    if not task.get("submitted_sha"):
+        raise GauntletError("У задачи ещё нет представленного SHA")
+    payload = assignment_payload(manifest, task)
+    payload.update(
+        {
+            "candidate_sha": task["submitted_sha"],
+            "changed_paths": changed_paths(repo, task["task_base_sha"], task["submitted_sha"]),
+            "diff": git(
+                repo,
+                "diff",
+                "--no-renames",
+                "--binary",
+                task["task_base_sha"],
+                task["submitted_sha"],
+            ).stdout,
+        }
+    )
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def ensure_integration_worktree(repo: Path, manifest: dict[str, Any]) -> Path:
     integration = manifest["integration"]
     if integration["worktree"]:
@@ -727,13 +920,55 @@ def ensure_integration_worktree(repo: Path, manifest: dict[str, Any]) -> Path:
     if git(repo, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
         raise GauntletError(f"Интеграционная ветка уже существует вне реестра: {branch}")
     worktree.parent.mkdir(parents=True, exist_ok=True)
-    git(repo, "worktree", "add", "-b", branch, str(worktree), manifest["baseline_sha"])
+    git(repo, "worktree", "add", "-b", branch, str(worktree), manifest["run_baseline_sha"])
     integration["worktree"] = str(worktree.resolve())
     return worktree
 
 
 def abort_merge(worktree: Path) -> None:
     git(worktree, "merge", "--abort", check=False)
+
+
+def criterion_by_id(manifest: dict[str, Any], criterion_id: str) -> dict[str, Any]:
+    for criterion in manifest["standard_criteria"]:
+        if criterion["id"] == criterion_id:
+            return criterion
+    raise GauntletError(f"Неизвестный критерий: {criterion_id}")
+
+
+def used_critic_sessions(manifest: dict[str, Any]) -> set[str]:
+    sessions = {
+        review["critic_session"]
+        for task in manifest["tasks"]
+        for review in task["reviews"]
+    }
+    sessions.update(
+        evidence["critic_session"]
+        for evidence in manifest["evidence"]
+        if evidence.get("critic_session")
+    )
+    return sessions
+
+
+def safe_artifact(worktree: Path, value: str) -> tuple[str, Path]:
+    relative = normalize_allowed_path(value)
+    if relative.endswith("/"):
+        raise GauntletError("Свидетельство должно указывать файл, а не каталог")
+    candidate = worktree / PurePosixPath(relative)
+    current = worktree
+    for part in PurePosixPath(relative).parts:
+        current = current / part
+        if current.is_symlink():
+            raise GauntletError(f"Артефакт или его родитель является символической ссылкой: {relative}")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise GauntletError(f"Артефакт не найден: {relative}") from exc
+    if os.path.commonpath((str(worktree.resolve()), str(resolved))) != str(worktree.resolve()):
+        raise GauntletError("Артефакт выходит за пределы интеграционного рабочего дерева")
+    if not resolved.is_file():
+        raise GauntletError("Артефакт должен быть обычным файлом")
+    return relative, resolved
 
 
 def cmd_integrate(args: argparse.Namespace) -> None:
@@ -773,6 +1008,7 @@ def cmd_integrate(args: argparse.Namespace) -> None:
         abort_merge(worktree)
         atomic_write_json(path, manifest)
         raise GauntletError("Слияние конфликтует; интегратор не должен исправлять смысловой конфликт")
+    before_tests = tree_fingerprint(worktree)
     records = execute_tests(
         test_commands(manifest, task), worktree, manifest["plan"]["test_timeout_seconds"]
     )
@@ -783,14 +1019,14 @@ def cmd_integrate(args: argparse.Namespace) -> None:
         abort_merge(worktree)
         atomic_write_json(path, manifest)
         raise GauntletError("Проверки после слияния не прошли; попытка отменена")
-    unstaged = git(worktree, "diff", "--name-only").stdout.strip()
-    untracked = git(worktree, "ls-files", "--others", "--exclude-standard").stdout.strip()
-    if unstaged or untracked:
+    try:
+        assert_unchanged_after_commands(worktree, before_tests, "Проверки после слияния")
+    except GauntletError:
         attempt.update({"result": "tests_modified_tree", "finished_at": now()})
         task["integration_attempts"].append(attempt)
         abort_merge(worktree)
         atomic_write_json(path, manifest)
-        raise GauntletError("Проверки изменили интеграционное рабочее дерево; требуется разбор")
+        raise
     commit = git(
         worktree,
         "-c",
@@ -820,11 +1056,11 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
     repo = discover_repo(args.repo)
     path, manifest = load_manifest(repo, args.run_id)
     guard(repo, manifest)
-    criterion_ids = {item["id"] for item in manifest["plan"]["criteria"]}
-    if args.criterion not in criterion_ids:
-        raise GauntletError(f"Неизвестный критерий: {args.criterion}")
-    if not args.summary.strip() or not args.reference.strip() or not args.recorded_by.strip():
-        raise GauntletError("Свидетельство требует summary, reference и recorded-by")
+    criterion = criterion_by_id(manifest, args.criterion)
+    if not args.recorded_by.strip() or not args.critic_session.strip():
+        raise GauntletError("Свидетельство требует recorded-by и critic-session")
+    if args.critic_session in used_critic_sessions(manifest):
+        raise GauntletError("Сеанс критика уже использовался; требуется уникальный свежий запуск")
     integration = manifest["integration"]
     if not integration["worktree"]:
         raise GauntletError("Интеграционная ветка ещё не создана")
@@ -832,17 +1068,51 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
     current = git(worktree, "rev-parse", "HEAD").stdout.strip()
     if current != integration["head"]:
         raise GauntletError("Интеграционный SHA изменился вне реестра")
-    evidence = {
+    status = worktree_status(worktree)
+    if status:
+        raise GauntletError("Интеграционное рабочее дерево не чисто:\n" + status)
+    verification = criterion["verification"]
+    kind = verification["type"]
+    evidence: dict[str, Any] = {
         "criterion": args.criterion,
-        "kind": args.kind,
-        "summary": args.summary.strip(),
-        "reference": args.reference.strip(),
+        "kind": kind,
+        "verification": verification,
         "recorded_by": args.recorded_by.strip(),
+        "critic_session": args.critic_session.strip(),
         "sha": current,
         "recorded_at": now(),
     }
+    if kind in MACHINE_VERIFICATION_TYPES:
+        before = tree_fingerprint(worktree)
+        record = execute_tests(
+            [verification["argv"]], worktree, manifest["plan"]["test_timeout_seconds"]
+        )[0]
+        evidence["execution"] = record
+        evidence["valid"] = record["returncode"] == 0
+        try:
+            assert_unchanged_after_commands(worktree, before, "Проверка свидетельства")
+        except GauntletError:
+            evidence["valid"] = False
+            evidence["tree_mutated"] = True
+            manifest["evidence"].append(evidence)
+            atomic_write_json(path, manifest)
+            raise
+    elif kind in ARTIFACT_VERIFICATION_TYPES:
+        if not args.artifact:
+            raise GauntletError(f"{kind} требует --artifact внутри интеграционного рабочего дерева")
+        relative, artifact = safe_artifact(worktree, args.artifact)
+        evidence["artifact"] = {
+            "path": relative,
+            "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            "size": artifact.stat().st_size,
+        }
+        evidence["valid"] = True
+    else:
+        raise GauntletError(f"Неподдерживаемый тип проверки: {kind}")
     manifest["evidence"].append(evidence)
     atomic_write_json(path, manifest)
+    if not evidence["valid"]:
+        raise GauntletError("Машинная проверка критерия завершилась неуспешно")
     print(json.dumps(evidence, ensure_ascii=False))
 
 
@@ -866,11 +1136,31 @@ def cmd_finalize(args: argparse.Namespace) -> None:
         raise GauntletError("Интеграционное рабочее дерево не чисто")
     if standard_hash_commit(repo, current) != manifest["standard_hash"]:
         raise GauntletError("Финальный SHA не соответствует замороженному стандарту")
-    criteria = {item["id"] for item in manifest["plan"]["criteria"]}
-    evidenced = {item["criterion"] for item in manifest["evidence"] if item["sha"] == current}
+    criteria = {item["id"] for item in manifest["standard_criteria"]}
+    current_evidence = [
+        item for item in manifest["evidence"] if item["sha"] == current and item.get("valid") is True
+    ]
+    sessions = [item.get("critic_session") for item in current_evidence]
+    if any(not session for session in sessions) or len(sessions) != len(set(sessions)):
+        raise GauntletError("Финальные свидетельства требуют уникальные свежие critic-session")
+    for item in current_evidence:
+        if item["kind"] in ARTIFACT_VERIFICATION_TYPES:
+            try:
+                _, artifact = safe_artifact(worktree, item["artifact"]["path"])
+            except GauntletError:
+                item["valid"] = False
+                atomic_write_json(path, manifest)
+                raise
+            digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            if digest != item["artifact"]["sha256"]:
+                item["valid"] = False
+                atomic_write_json(path, manifest)
+                raise GauntletError(f"Артефакт свидетельства {item['criterion']} изменился")
+    evidenced = {item["criterion"] for item in current_evidence if item.get("valid") is True}
     missing = criteria - evidenced
     if missing:
         raise GauntletError(f"На текущем SHA нет свидетельств для критериев: {sorted(missing)}")
+    before_tests = tree_fingerprint(worktree)
     records = execute_tests(
         test_commands(manifest), worktree, manifest["plan"]["test_timeout_seconds"]
     )
@@ -878,9 +1168,11 @@ def cmd_finalize(args: argparse.Namespace) -> None:
     if not tests_pass(records):
         atomic_write_json(path, manifest)
         raise GauntletError("Финальные общие проверки не прошли")
-    if git(worktree, "status", "--porcelain=v1", "--untracked-files=all").stdout:
+    try:
+        assert_unchanged_after_commands(worktree, before_tests, "Финальные проверки")
+    except GauntletError:
         atomic_write_json(path, manifest)
-        raise GauntletError("Финальные проверки изменили рабочее дерево")
+        raise
     manifest["state"] = "awaiting_human_approval"
     manifest["finalized_at"] = now()
     manifest["final_sha"] = current
@@ -919,11 +1211,21 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--builder", required=True)
     prepare.set_defaults(handler=cmd_prepare)
 
+    assignment = subparsers.add_parser("assignment", help="Выдать машиночитаемое назначение создателю")
+    assignment.add_argument("--run-id", required=True)
+    assignment.add_argument("--task", required=True)
+    assignment.set_defaults(handler=cmd_assignment)
+
     submit = subparsers.add_parser("submit", help="Проверить кандидат создателя")
     submit.add_argument("--run-id", required=True)
     submit.add_argument("--task", required=True)
     submit.add_argument("--commit", required=True)
     submit.set_defaults(handler=cmd_submit)
+
+    packet = subparsers.add_parser("review-packet", help="Выдать независимый пакет критику")
+    packet.add_argument("--run-id", required=True)
+    packet.add_argument("--task", required=True)
+    packet.set_defaults(handler=cmd_review_packet)
 
     review = subparsers.add_parser("review-record", help="Записать независимую проверку")
     review.add_argument("--run-id", required=True)
@@ -948,10 +1250,9 @@ def build_parser() -> argparse.ArgumentParser:
     evidence = subparsers.add_parser("evidence-record", help="Привязать свидетельство к текущему SHA")
     evidence.add_argument("--run-id", required=True)
     evidence.add_argument("--criterion", required=True)
-    evidence.add_argument("--kind", required=True, choices=("test", "manual", "measurement", "artifact", "review"))
-    evidence.add_argument("--summary", required=True)
-    evidence.add_argument("--reference", required=True)
     evidence.add_argument("--recorded-by", required=True)
+    evidence.add_argument("--critic-session", required=True)
+    evidence.add_argument("--artifact", help="Относительный путь файла для ручной проверки")
     evidence.set_defaults(handler=cmd_evidence_record)
 
     finalize = subparsers.add_parser("finalize", help="Проверить целое и ждать разрешения человека")
@@ -968,7 +1269,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        args.handler(args)
+        if args.command in MUTATING_COMMANDS:
+            repo = discover_repo(args.repo)
+            with registry_lock(repo, args.run_id):
+                args.handler(args)
+        else:
+            args.handler(args)
         return 0
     except GauntletError as exc:
         print(f"Ошибка Gauntlet: {exc}", file=sys.stderr)

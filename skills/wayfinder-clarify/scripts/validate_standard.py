@@ -27,6 +27,15 @@ VERIFICATION_TYPES = {
     "manual_observation",
     "artifact_inspection",
 }
+MACHINE_VERIFICATION_TYPES = {"automated_test", "command", "static_analysis"}
+OBSERVABLE_CONTRACT_FIELDS = (
+    "public_input_or_action",
+    "result_shape",
+    "failures",
+    "environment_platforms",
+    "constraints",
+    "recovery",
+)
 
 
 def _error(errors: list[dict[str, str]], code: str, message: str) -> None:
@@ -151,6 +160,18 @@ def validate_standard(map_text: str, answer_key_text: str) -> dict[str, Any]:
             if not isinstance(dirty, bool):
                 _error(errors, "source.dirty", "source.dirty должен быть логическим значением")
 
+    observable_contract = manifest.get("observable_contract")
+    if not isinstance(observable_contract, dict):
+        _error(errors, "observable_contract.type", "observable_contract должен быть объектом")
+    else:
+        for field in OBSERVABLE_CONTRACT_FIELDS:
+            if not _nonempty_string(observable_contract.get(field)):
+                _error(
+                    errors,
+                    f"observable_contract.{field}",
+                    f"observable_contract.{field} должен быть непустой строкой",
+                )
+
     raw_decisions = manifest.get("decisions")
     raw_criteria = manifest.get("criteria")
     decisions = raw_decisions if isinstance(raw_decisions, list) else []
@@ -223,6 +244,24 @@ def validate_standard(map_text: str, answer_key_text: str) -> dict[str, Any]:
                 _error(errors, "verification.procedure", f"{criterion_id}: не указана процедура проверки")
             if not _nonempty_string(verification.get("expected")):
                 _error(errors, "verification.expected", f"{criterion_id}: не указано ожидаемое свидетельство")
+            if verification_type in MACHINE_VERIFICATION_TYPES:
+                argv = verification.get("argv")
+                if (
+                    not isinstance(argv, list)
+                    or not argv
+                    or any(not isinstance(part, str) or not part or "\0" in part for part in argv)
+                ):
+                    _error(
+                        errors,
+                        "verification.argv",
+                        f"{criterion_id}: машинная проверка требует argv как непустой массив строк",
+                    )
+                if "shell" in verification:
+                    _error(
+                        errors,
+                        "verification.shell",
+                        f"{criterion_id}: поле shell запрещено; argv выполняется напрямую",
+                    )
 
     for duplicate in sorted({item for item in decision_ids if decision_ids.count(item) > 1}):
         _error(errors, "decision.duplicate", f"Повторяется идентификатор решения {duplicate}")
@@ -252,6 +291,7 @@ def validate_standard(map_text: str, answer_key_text: str) -> dict[str, Any]:
         "schema_version": schema_version,
         "standard_id": standard_id,
         "revision": revision,
+        "manifest": manifest,
         "counts": {
             "decisions": len(decision_ids),
             "criteria": len(criterion_ids),
@@ -262,6 +302,10 @@ def validate_standard(map_text: str, answer_key_text: str) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Включить UTF-8 до argparse, поскольку сам argparse может печатать справку и ошибки.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="Проверить .wayfinder/map.md и .wayfinder/answer-key.md"
     )
