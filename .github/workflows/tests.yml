@@ -1,0 +1,32 @@
+name: Проверки
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Получить репозиторий
+        uses: actions/checkout@v7
+      - name: Настроить Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Проверить синтаксис Python
+        run: python -m compileall -q skills tests
+      - name: Проверить Wayfinder
+        run: python -m unittest discover -s skills/wayfinder-clarify/tests -v
+      - name: Проверить Gauntlet
+        run: python -m unittest discover -s skills/run-gauntlet/tests -v
+      - name: Проверить публичную документацию
+        run: python -m unittest discover -s tests -v
