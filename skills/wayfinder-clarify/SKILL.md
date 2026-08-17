@@ -1,85 +1,121 @@
 ---
 name: wayfinder-clarify
-description: [TODO: Complete and informative explanation of what the skill does and when to use it. Include WHEN to use this skill - specific scenarios, file types, or tasks that trigger it.]
+description: "Формировать проверяемый стандарт результата до начала реализации: исследовать существующие источники и код, отделять факты от решений, раскрывать граф зависимых решений вопросами с рекомендациями, устранять неопределённость исследованием или одноразовым прототипом и выпускать подтверждённые `.wayfinder/map.md` и `.wayfinder/answer-key.md`. Использовать для новых продуктов и функций, неоднозначных архитектурных задач, изменений без готового аналога, дорогих или труднообратимых решений, а также по запросам «сначала сформулируй задачу», «разбери через Wayfinder», «составь карту решений» или «подготовь ключ проверки». Не использовать для непосредственной реализации."
 ---
 
-# Wayfinder Clarify
+# Wayfinder: формулирование стандарта
 
-## Overview
+## Сохранить границу ответственности
 
-[TODO: 1-2 sentences explaining what this skill enables]
+Сформулировать, что должно стать истинным, почему это нужно и как это доказать. Не писать рабочий код, не менять продукт и не начинать реализацию. Допускать только одноразовый прототип или подготовительное действие, если оно нужно для получения знания; изолировать такой артефакт от продукта и явно пометить как выбрасываемый.
 
-## Structuring This Skill
+Создать ровно два итоговых файла в корне целевого проекта:
 
-[TODO: Choose the structure that best fits this skill's purpose. Common patterns:
+- `.wayfinder/map.md` — человеческая карта фактов, решений, зависимостей, границ и отвергнутых вариантов;
+- `.wayfinder/answer-key.md` — двоичные критерии готовности и машинный манифест стандарта.
 
-**1. Workflow-Based** (best for sequential processes)
-- Works well when there are clear step-by-step procedures
-- Example: DOCX skill with "Workflow Decision Tree" -> "Reading" -> "Creating" -> "Editing"
-- Structure: ## Overview -> ## Workflow Decision Tree -> ## Step 1 -> ## Step 2...
+Перед записью прочитать [схему стандарта](references/standard-schema.md). Для проведения диалога прочитать [протокол интервью](references/interview-protocol.md). При неясности формы результата обратиться к [примерам](references/examples.md).
 
-**2. Task-Based** (best for tool collections)
-- Works well when the skill offers different operations/capabilities
-- Example: PDF skill with "Quick Start" -> "Merge PDFs" -> "Split PDFs" -> "Extract Text"
-- Structure: ## Overview -> ## Quick Start -> ## Task Category 1 -> ## Task Category 2...
+## Выполнить обследование до вопросов
 
-**3. Reference/Guidelines** (best for standards or specifications)
-- Works well for brand guidelines, coding standards, or requirements
-- Example: Brand styling with "Brand Guidelines" -> "Colors" -> "Typography" -> "Features"
-- Structure: ## Overview -> ## Guidelines -> ## Specifications -> ## Usage...
+1. Зафиксировать исходный запрос дословно и выделить предполагаемый результат, пользователя, ограничения и цену ошибки.
+2. Обследовать доступные источники до первого вопроса пользователю:
+   - прочитать правила проекта, документацию, прошлые решения, задачи и связанные исследования;
+   - найти действующее поведение, публичные интерфейсы, тесты, модели данных и терминологию;
+   - при необходимости исследовать внешние первичные источники;
+   - записать исходный SHA Git и признак незакоммиченных изменений либо явно указать отсутствие Git.
+3. Разделить найденное на:
+   - **факты** — наблюдения со ссылкой или способом воспроизведения;
+   - **гипотезы** — предположения, которые ещё нужно проверить;
+   - **решения** — выбор, принадлежащий пользователю или ответственному владельцу.
+4. Не задавать вопрос, ответ на который можно получить чтением, поиском, запуском безопасной проверки или исследованием.
 
-**4. Capabilities-Based** (best for integrated systems)
-- Works well when the skill provides multiple interrelated features
-- Example: Product Management with "Core Capabilities" -> numbered capability list
-- Structure: ## Overview -> ## Core Capabilities -> ### 1. Feature -> ### 2. Feature...
+## Построить граф решений
 
-Patterns can be mixed and matched as needed. Most skills combine patterns (e.g., start with task-based, add workflow for complex operations).
+1. Описать конечную точку наблюдаемым состоянием, а не перечнем работ.
+2. Построить ориентированный граф решений. Присвоить каждому решению устойчивый идентификатор `D-001`, `D-002` и далее.
+3. Указать для каждой вершины:
+   - решаемый вопрос;
+   - зависимости от других решений;
+   - известные факты и остающиеся гипотезы;
+   - варианты и последствия;
+   - рекомендацию с обоснованием;
+   - принятое решение или состояние `открыто`;
+   - связанные критерии `C-*` после их появления.
+4. Работать только с **доступной границей**: обсуждать решения, чьи зависимости уже закрыты. Не заставлять пользователя принимать решение, основанное на ещё не выбранном основании.
+5. Объединять тесно связанные вопросы в один раунд. Не выдавать длинную анкету целиком.
 
-Delete this entire "Structuring This Skill" section when done - it's just guidance.]
+## Расчищать неопределённость подходящим способом
 
-## [TODO: Replace with the first main section based on chosen structure]
+Для каждой блокирующей неопределённости выбрать минимальный способ получить знание:
 
-[TODO: Add content here. See examples in existing skills:
-- Code samples for technical skills
-- Decision trees for complex workflows
-- Concrete examples with realistic user requests
-- References to scripts/templates/references as needed]
+- провести **исследование**, когда ответ существует в коде, данных, документации или внешних источниках;
+- сделать **одноразовый прототип**, когда словами нельзя надёжно сравнить поведение, взаимодействие или техническую осуществимость;
+- выполнить **подготовительное действие**, когда решение требует измерения, воспроизведения ошибки, инвентаризации или извлечения примера.
 
-## Resources (optional)
+До действия записать вопрос и сигнал, который изменит решение. После действия сохранить свидетельство и вывод. Не превращать прототип в скрыто начатую реализацию.
 
-Create only the resource directories this skill actually needs. Delete this section if no resources are required.
+## Вести диалог решениями
 
-### scripts/
-Executable code (Python/Bash/etc.) that can be run directly to perform specific operations.
+Для каждого вопроса:
 
-**Examples from other skills:**
-- PDF skill: `fill_fillable_fields.py`, `extract_form_field_info.py` - utilities for PDF manipulation
-- DOCX skill: `document.py`, `utilities.py` - Python modules for document processing
+1. Кратко сообщить факты и почему вопрос открыт.
+2. Предложить два–три действительно различающихся варианта.
+3. Дать собственную рекомендацию и назвать цену выбора.
+4. Попросить выбрать вариант или сформулировать иной.
+5. Записать ответ как решение, не как факт.
+6. Пересчитать доступную границу графа.
 
-**Appropriate for:** Python scripts, shell scripts, or any executable code that performs automation, data processing, or specific operations.
+Если новый ответ отменяет предыдущее решение, сохранить историю изменения и пересчитать все зависимые вершины. Не маскировать противоречие редактурой задним числом.
 
-**Note:** Scripts may be executed without loading into context, but can still be read by Codex for patching or environment adjustments.
+## Проверить язык и границы
 
-### references/
-Documentation and reference material intended to be loaded into context to inform Codex's process and thinking.
+Перед закрытием карты:
 
-**Examples from other skills:**
-- Product management: `communication.md`, `context_building.md` - detailed workflow guides
-- BigQuery: API reference documentation and query examples
-- Finance: Schema documentation, company policies
+1. Составить короткий словарь канонических терминов и исключить синонимы, меняющие смысл.
+2. Проверить пустые, минимальные, максимальные, ошибочные, конкурентные и восстановительные сценарии.
+3. Сопоставить решения с существующим кодом и тестами. Вынести противоречия отдельно; не считать текущее поведение автоматически правильным.
+4. Зафиксировать, что входит и не входит в стандарт.
+5. Выявить необратимые решения и явно показать пользователю их последствия.
+6. Не закрывать стандарт при наличии блокирующей неопределённости.
 
-**Appropriate for:** In-depth documentation, API references, database schemas, comprehensive guides, or any detailed information that Codex should reference while working.
+## Составить ключ проверки
 
-### assets/
-Files not intended to be loaded into context, but rather used within the output Codex produces.
+1. Присвоить каждому критерию устойчивый идентификатор `C-001`, `C-002` и далее.
+2. Сформулировать каждый критерий как двоичный наблюдаемый исход: выполнен или не выполнен без толкования намерений.
+3. Связать каждый критерий хотя бы с одним решением и каждое решение хотя бы с одним критерием.
+4. Указать способ проверки, команду или наблюдение, ожидаемое свидетельство и условия среды.
+5. Проверять поведение через публичную границу, когда это возможно. Не подменять результат наличием файла, класса или вызова внутренней функции.
+6. Встроить в `answer-key.md` JSON-манифест по [схеме стандарта](references/standard-schema.md).
 
-**Examples from other skills:**
-- Brand styling: PowerPoint template files (.pptx), logo files
-- Frontend builder: HTML/React boilerplate project directories
-- Typography: Font files (.ttf, .woff2)
+## Провести независимую сверку
 
-**Appropriate for:** Templates, boilerplate code, document templates, images, icons, fonts, or any files meant to be copied or used in the final output.
+Перед показом пользователю:
 
----
+1. Проверить каждое утверждение карты по источнику или пометить его как решение либо гипотезу.
+2. Проверить, что критерии совместно покрывают конечную точку, пограничные случаи и важные отказы.
+3. Проверить отсутствие скрытых требований и преждевременных указаний по реализации.
+4. Запустить:
 
-**Not every skill requires all three types of resources.**
+```powershell
+python skills/wayfinder-clarify/scripts/validate_standard.py .wayfinder/map.md .wayfinder/answer-key.md
+```
+
+До подтверждения установить `confirmed.value` в `false`. Ошибки валидатора исправить, кроме ожидаемой ошибки неподтверждённого проекта стандарта.
+
+## Получить подтверждение конкретной редакции
+
+1. Показать пользователю краткое резюме, открытые неблокирующие допущения, `standard_id` и `revision`.
+2. Попросить явно подтвердить именно эту пару идентификаторов.
+3. Не трактовать молчание, согласие с отдельным решением или просьбу продолжить обсуждение как подтверждение стандарта.
+4. После точного подтверждения записать в манифест:
+   - `confirmed.value: true`;
+   - совпадающий `confirmed.revision`;
+   - имя подтверждающего и время;
+   - пустой список `blocking_uncertainties`.
+5. Повторно запустить валидатор. Считать стандарт готовым только при коде завершения `0`.
+6. При любом смысловом изменении увеличить `revision`, сбросить подтверждение и получить новое явное согласие.
+
+## Передать результат
+
+Сообщить пути двух файлов, идентификатор и редакцию стандарта, исходный SHA, состояние рабочего дерева и команду успешной проверки. Не запускать реализацию. Предложить передать подтверждённый стандарт исполнительному скиллу отдельно.
