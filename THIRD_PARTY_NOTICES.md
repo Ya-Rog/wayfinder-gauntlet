@@ -1,43 +1,56 @@
-# Атрибуция
+# Атрибуция и сторонние источники
 
-## Gauntlet Loop
+Wayfinder Gauntlet — самостоятельная производная система. Она не является официальным проектом авторов перечисленных ниже источников и не заявляет совместимость с ними.
 
-Проект основан на идее Gauntlet Loop Мэтта Шумера и открытом исходном запросе из:
+## Gauntlet Loop и Claude-of-Duty
 
-- https://github.com/mshumer/Claude-of-Duty
-- https://github.com/mshumer/Claude-of-Duty/blob/main/prompt.md
+Цикл «разделить → создать → независимо сравнить → исправить» основан на открытом запросе Gauntlet Loop Мэтта Шумера:
 
-Исходный репозиторий опубликован по лицензии MIT:
+- [репозиторий Claude-of-Duty](https://github.com/mshumer/Claude-of-Duty);
+- [исходный prompt.md](https://github.com/mshumer/Claude-of-Duty/blob/main/prompt.md).
+
+Claude-of-Duty опубликован по лицензии MIT. Точная строка правообладателя из лицензии исходного репозитория:
 
 ```text
-MIT License
-Copyright (c) 2026 Matt Shumer
+Copyright (c) 2026 mshumer
 ```
 
-Wayfinder Gauntlet не является официальным проектом Мэтта Шумера и не заявляет совместимость с Claude-of-Duty.
+Этот репозиторий не является буквальным GitHub-форком Claude-of-Duty: игровая кодовая база не включена, а процедура реализована заново как два скилла Codex.
 
 ## Wayfinder и связанные скиллы
 
-Часть принципов постановки задачи и работы с неизвестностью основана на открытом наборе скиллов Мэтта Покока:
+Подход к постановке задачи и устранению неизвестности основан на открытом наборе скиллов Мэтта Покока:
 
-- https://github.com/mattpocock/skills
-- `skills/engineering/wayfinder`
-- `skills/productivity/grilling`
-- `skills/engineering/domain-modeling`
-- `skills/engineering/research`
-- `skills/engineering/prototype`
-- `skills/engineering/to-spec`
-- `skills/engineering/to-tickets`
-- `skills/engineering/tdd`
-- `skills/engineering/code-review`
+- [репозиторий mattpocock/skills](https://github.com/mattpocock/skills);
+- [Wayfinder](https://github.com/mattpocock/skills/tree/main/skills/engineering/wayfinder);
+- [Grilling](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling);
+- [Domain Modeling](https://github.com/mattpocock/skills/tree/main/skills/engineering/domain-modeling);
+- [Research](https://github.com/mattpocock/skills/tree/main/skills/engineering/research);
+- [Prototype](https://github.com/mattpocock/skills/tree/main/skills/engineering/prototype);
+- [To Spec](https://github.com/mattpocock/skills/tree/main/skills/engineering/to-spec);
+- [To Tickets](https://github.com/mattpocock/skills/tree/main/skills/engineering/to-tickets);
+- [TDD](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd);
+- [Code Review](https://github.com/mattpocock/skills/tree/main/skills/engineering/code-review).
 
-Репозиторий Мэтта Покока опубликован по лицензии MIT:
+Репозиторий `mattpocock/skills` опубликован по лицензии MIT:
 
 ```text
-MIT License
 Copyright (c) 2026 Matt Pocock
 ```
 
-Тексты исходных скиллов не копируются дословно. В проекте заново реализованы необходимые механики и добавлены собственные гарантии исполнения.
+Мы используем идеи доступной границы решений, исследовательских задач, узких прототипов, точности понятий и превращения решений в проверяемые пакеты. Исходные тексты скиллов не копируются дословно.
 
-Wayfinder Gauntlet не является официальным продолжением Wayfinder.
+## Собственный вклад Wayfinder Gauntlet
+
+Следующие механизмы не заявляются как свойства исходных проектов:
+
+- предварительно подтверждаемый и замораживаемый ключ проверки;
+- устойчивые идентификаторы и связь решений с критериями;
+- граф работ с исключительным владением файлами, интерфейсами и ресурсами;
+- отдельная ветка и рабочее дерево Git для каждого пишущего субагента;
+- независимые роли создателя, критика, интегратора и ведущего;
+- последовательная интеграция с повторной проверкой собранной системы;
+- реестр команд, кодов завершения, SHA и наблюдаемых свидетельств;
+- обнаружение устаревших результатов и восстановление прерванного запуска.
+
+Полные условия распространения кода Wayfinder Gauntlet находятся в [LICENSE](LICENSE).
