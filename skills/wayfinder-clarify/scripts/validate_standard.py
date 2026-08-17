@@ -217,6 +217,12 @@ def validate_standard(map_text: str, answer_key_text: str) -> dict[str, Any]:
             _error(errors, "criterion.id", f"Некорректный идентификатор критерия в criteria[{index}]")
             continue
         criterion_ids.append(criterion_id)
+        if not _nonempty_string(criterion.get("statement")):
+            _error(
+                errors,
+                "criterion.statement",
+                f"{criterion_id}: statement должен быть непустой замороженной формулировкой критерия",
+            )
         linked = criterion.get("decision_ids")
         if not isinstance(linked, list) or not linked:
             _error(errors, "criterion.coverage", f"{criterion_id} не связан ни с одним решением")

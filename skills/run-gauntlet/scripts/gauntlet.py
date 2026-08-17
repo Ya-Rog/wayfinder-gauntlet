@@ -54,6 +54,8 @@ def run_process(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
             shell=False,
             timeout=timeout,
         )
@@ -406,6 +408,14 @@ def validate_plan(raw: Any, standard: dict[str, Any]) -> dict[str, Any]:
         )
     for criterion in criteria:
         frozen = frozen_by_id[criterion["id"]]
+        statement = frozen.get("statement")
+        if not isinstance(statement, str) or not statement.strip():
+            raise GauntletError(f"Замороженный критерий {criterion['id']} не имеет statement")
+        if criterion["description"] != statement.strip():
+            raise GauntletError(
+                f"Описание критерия {criterion['id']} в plan.json не совпадает с замороженным statement"
+            )
+        criterion["description"] = statement.strip()
         criterion["decision_ids"] = list(frozen["decision_ids"])
         criterion["verification"] = json.loads(json.dumps(frozen["verification"], ensure_ascii=False))
 
@@ -982,11 +992,24 @@ def cmd_integrate(args: argparse.Namespace) -> None:
         dependency = task_by_id(manifest, dependency_id)
         if dependency["state"] != "integrated":
             raise GauntletError(f"Предшественник {dependency_id} ещё не интегрирован")
+    builders = {item.get("builder") for item in manifest["tasks"] if item.get("builder")}
+    reviewers = {
+        review.get("reviewer")
+        for item in manifest["tasks"]
+        for review in item.get("reviews", [])
+        if review.get("reviewer")
+    }
+    if args.integrator in builders or args.integrator in reviewers:
+        raise GauntletError("Интегратор должен отличаться от всех создателей и критиков запуска")
     integration = manifest["integration"]
     if integration["integrator"] not in (None, args.integrator):
         raise GauntletError(
             f"Интеграционной веткой владеет другой интегратор: {integration['integrator']}"
         )
+    candidate_worktree = assert_task_worktree_clean(task)
+    candidate_head = git(candidate_worktree, "rev-parse", "HEAD").stdout.strip()
+    if candidate_head != task["submitted_sha"]:
+        raise GauntletError("HEAD кандидата изменился после принятия; требуется новый submit и проверка")
     worktree = ensure_integration_worktree(repo, manifest)
     integration["integrator"] = args.integrator
     current = git(worktree, "rev-parse", "HEAD").stdout.strip()

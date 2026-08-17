@@ -44,6 +44,7 @@ def valid_manifest():
         "criteria": [
             {
                 "id": "C-001",
+                "statement": "Повторная отправка создаёт ровно одну операцию",
                 "decision_ids": ["D-001"],
                 "verification": {
                     "type": "automated_test",
@@ -54,6 +55,7 @@ def valid_manifest():
             },
             {
                 "id": "C-002",
+                "statement": "После повтора пользователь видит однозначное состояние",
                 "decision_ids": ["D-001", "D-002"],
                 "verification": {
                     "type": "manual_observation",
@@ -125,6 +127,12 @@ class ValidateStandardTests(unittest.TestCase):
         manifest["criteria"][0]["verification"]["type"] = "looks_good"
         result = validate_standard(*documents(manifest))
         self.assert_error(result, "verification.kind")
+
+    def test_rejects_missing_frozen_statement(self):
+        manifest = valid_manifest()
+        del manifest["criteria"][0]["statement"]
+        result = validate_standard(*documents(manifest))
+        self.assert_error(result, "criterion.statement")
 
     def test_rejects_machine_verification_without_argv(self):
         manifest = valid_manifest()
