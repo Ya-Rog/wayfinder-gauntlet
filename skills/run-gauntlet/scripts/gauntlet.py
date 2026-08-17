@@ -149,6 +149,13 @@ def validate_id(value: str, label: str) -> None:
         )
 
 
+def normalize_role(value: str, label: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise GauntletError(f"{label} не может быть пустым")
+    return normalized
+
+
 def load_manifest(repo: Path, run_id: str) -> tuple[Path, dict[str, Any]]:
     path = manifest_path(repo, run_id)
     value = read_json(path)
@@ -416,6 +423,7 @@ def validate_plan(raw: Any, standard: dict[str, Any]) -> dict[str, Any]:
                 f"Описание критерия {criterion['id']} в plan.json не совпадает с замороженным statement"
             )
         criterion["description"] = statement.strip()
+        criterion["statement"] = statement.strip()
         criterion["decision_ids"] = list(frozen["decision_ids"])
         criterion["verification"] = json.loads(json.dumps(frozen["verification"], ensure_ascii=False))
 
@@ -705,6 +713,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     repo = discover_repo(args.repo)
     path, manifest = load_manifest(repo, args.run_id)
     guard(repo, manifest)
+    builder = normalize_role(args.builder, "Имя создателя")
     if manifest["state"] != "active":
         raise GauntletError("Запуск уже закрыт для новых задач")
     task = task_by_id(manifest, args.task)
@@ -728,7 +737,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     task.update(
         {
             "state": "working",
-            "builder": args.builder,
+            "builder": builder,
             "branch": branch,
             "worktree": str(worktree.resolve()),
             "task_base_sha": base,
@@ -817,9 +826,11 @@ def cmd_review_record(args: argparse.Namespace) -> None:
     task = task_by_id(manifest, args.task)
     if task["state"] not in {"submitted", "review_failed"}:
         raise GauntletError(f"Задача не ожидает проверки: {task['state']}")
-    if args.reviewer == task["builder"]:
+    reviewer = normalize_role(args.reviewer, "Имя критика")
+    critic_session = normalize_role(args.critic_session, "Идентификатор сеанса критика")
+    if reviewer == task["builder"]:
         raise GauntletError("Создатель не может быть критиком собственной задачи")
-    if args.critic_session in used_critic_sessions(manifest):
+    if critic_session in used_critic_sessions(manifest):
         raise GauntletError("Сеанс критика уже использовался; требуется свежий сеанс")
     worktree = assert_task_worktree_clean(task)
     if git(worktree, "rev-parse", "HEAD").stdout.strip() != task["submitted_sha"]:
@@ -833,8 +844,8 @@ def cmd_review_record(args: argparse.Namespace) -> None:
         raise GauntletError("Провальный вердикт должен содержать хотя бы одну находку")
     review = {
         "sha": task["submitted_sha"],
-        "reviewer": args.reviewer,
-        "critic_session": args.critic_session,
+        "reviewer": reviewer,
+        "critic_session": critic_session,
         "verdict": args.verdict,
         "findings": findings,
         "recorded_at": now(),
@@ -948,16 +959,29 @@ def criterion_by_id(manifest: dict[str, Any], criterion_id: str) -> dict[str, An
 
 def used_critic_sessions(manifest: dict[str, Any]) -> set[str]:
     sessions = {
-        review["critic_session"]
+        review["critic_session"].strip()
         for task in manifest["tasks"]
         for review in task["reviews"]
     }
     sessions.update(
-        evidence["critic_session"]
+        evidence["critic_session"].strip()
         for evidence in manifest["evidence"]
         if evidence.get("critic_session")
     )
     return sessions
+
+
+def builder_names(manifest: dict[str, Any]) -> set[str]:
+    return {task["builder"].strip() for task in manifest["tasks"] if task.get("builder")}
+
+
+def reviewer_names(manifest: dict[str, Any]) -> set[str]:
+    return {
+        review["reviewer"].strip()
+        for task in manifest["tasks"]
+        for review in task.get("reviews", [])
+        if review.get("reviewer")
+    }
 
 
 def safe_artifact(worktree: Path, value: str) -> tuple[str, Path]:
@@ -992,17 +1016,13 @@ def cmd_integrate(args: argparse.Namespace) -> None:
         dependency = task_by_id(manifest, dependency_id)
         if dependency["state"] != "integrated":
             raise GauntletError(f"Предшественник {dependency_id} ещё не интегрирован")
-    builders = {item.get("builder") for item in manifest["tasks"] if item.get("builder")}
-    reviewers = {
-        review.get("reviewer")
-        for item in manifest["tasks"]
-        for review in item.get("reviews", [])
-        if review.get("reviewer")
-    }
-    if args.integrator in builders or args.integrator in reviewers:
+    integrator = normalize_role(args.integrator, "Имя интегратора")
+    builders = builder_names(manifest)
+    reviewers = reviewer_names(manifest)
+    if integrator in builders or integrator in reviewers:
         raise GauntletError("Интегратор должен отличаться от всех создателей и критиков запуска")
     integration = manifest["integration"]
-    if integration["integrator"] not in (None, args.integrator):
+    if integration["integrator"] not in (None, integrator):
         raise GauntletError(
             f"Интеграционной веткой владеет другой интегратор: {integration['integrator']}"
         )
@@ -1011,7 +1031,7 @@ def cmd_integrate(args: argparse.Namespace) -> None:
     if candidate_head != task["submitted_sha"]:
         raise GauntletError("HEAD кандидата изменился после принятия; требуется новый submit и проверка")
     worktree = ensure_integration_worktree(repo, manifest)
-    integration["integrator"] = args.integrator
+    integration["integrator"] = integrator
     current = git(worktree, "rev-parse", "HEAD").stdout.strip()
     if current != integration["head"]:
         raise GauntletError(f"Интеграционный SHA изменился вне реестра: {current}")
@@ -1080,11 +1100,17 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
     path, manifest = load_manifest(repo, args.run_id)
     guard(repo, manifest)
     criterion = criterion_by_id(manifest, args.criterion)
-    if not args.recorded_by.strip() or not args.critic_session.strip():
-        raise GauntletError("Свидетельство требует recorded-by и critic-session")
-    if args.critic_session in used_critic_sessions(manifest):
+    recorded_by = normalize_role(args.recorded_by, "Имя финального критика")
+    critic_session = normalize_role(args.critic_session, "Идентификатор сеанса критика")
+    if critic_session in used_critic_sessions(manifest):
         raise GauntletError("Сеанс критика уже использовался; требуется уникальный свежий запуск")
     integration = manifest["integration"]
+    integration_integrator = integration["integrator"]
+    if (
+        (integration_integrator and recorded_by == integration_integrator.strip())
+        or recorded_by in builder_names(manifest)
+    ):
+        raise GauntletError("Финальный критик должен отличаться от интегратора и всех создателей запуска")
     if not integration["worktree"]:
         raise GauntletError("Интеграционная ветка ещё не создана")
     worktree = Path(integration["worktree"])
@@ -1100,8 +1126,8 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
         "criterion": args.criterion,
         "kind": kind,
         "verification": verification,
-        "recorded_by": args.recorded_by.strip(),
-        "critic_session": args.critic_session.strip(),
+        "recorded_by": recorded_by,
+        "critic_session": critic_session,
         "sha": current,
         "recorded_at": now(),
     }

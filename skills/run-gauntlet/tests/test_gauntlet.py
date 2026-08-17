@@ -214,9 +214,12 @@ class GauntletCliTests(unittest.TestCase):
         _, sha = self.prepare_candidate("packet")
         assignment = json.loads(self.cli("assignment", "--run-id", "packet", "--task", "one").stdout)
         self.assertTrue(Path(assignment["worktree"]).is_absolute()); self.assertIn("task_base_sha", assignment); self.assertIn("verification", assignment["criteria"][0])
+        self.assertEqual(assignment["criteria"][0]["statement"], "Результат наблюдаем")
+        self.assertEqual(assignment["criteria"][0]["description"], assignment["criteria"][0]["statement"])
         self.cli("submit", "--run-id", "packet", "--task", "one", "--commit", sha)
         packet = json.loads(self.cli("review-packet", "--run-id", "packet", "--task", "one").stdout)
         self.assertEqual(packet["candidate_sha"], sha); self.assertIn("готово", packet["diff"]); self.assertNotIn("builder", json.dumps(packet))
+        self.assertEqual(packet["criteria"][0]["statement"], "Результат наблюдаем")
 
     def advance_to_integrated(self, run_id: str, sha: str, review_session: str = "review-1") -> None:
         self.cli("submit", "--run-id", run_id, "--task", "one", "--commit", sha)
@@ -230,6 +233,28 @@ class GauntletCliTests(unittest.TestCase):
         self.assertNotEqual(fake.returncode, 0)
         repeated = self.cli("evidence-record", "--run-id", "evidence", "--criterion", "C-001", "--recorded-by", "critic", "--critic-session", "session-1", ok=False)
         self.assertIn("уже использовался", repeated.stderr)
+        padded = self.cli("evidence-record", "--run-id", "evidence", "--criterion", "C-001", "--recorded-by", "critic", "--critic-session", " session-1 ", ok=False)
+        self.assertIn("уже использовался", padded.stderr)
+
+    def test_final_critic_is_independent_from_integrator_and_builders(self) -> None:
+        _, sha = self.prepare_candidate("final-roles")
+        self.advance_to_integrated("final-roles", sha, "task-review")
+        integrator = self.cli(
+            "evidence-record", "--run-id", "final-roles", "--criterion", "C-001",
+            "--recorded-by", "integrator", "--critic-session", "final-integrator", ok=False,
+        )
+        self.assertIn("отличаться от интегратора и всех создателей", integrator.stderr)
+        builder = self.cli(
+            "evidence-record", "--run-id", "final-roles", "--criterion", "C-001",
+            "--recorded-by", "builder-1", "--critic-session", "final-builder", ok=False,
+        )
+        self.assertIn("отличаться от интегратора и всех создателей", builder.stderr)
+        evidence = json.loads(self.cli(
+            "evidence-record", "--run-id", "final-roles", "--criterion", "C-001",
+            "--recorded-by", "critic", "--critic-session", "fresh-final-critic",
+        ).stdout)
+        self.assertEqual(evidence["recorded_by"], "critic")
+        self.assertTrue(evidence["valid"])
 
     def test_manual_evidence_requires_real_artifact(self) -> None:
         self.write_standard(self.standard_manifest({"type": "artifact_inspection", "procedure": "Осмотреть", "expected": "Файл существует"}))
