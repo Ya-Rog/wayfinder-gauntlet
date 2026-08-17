@@ -29,6 +29,14 @@ def valid_manifest():
             "git_sha": "0123456789abcdef0123456789abcdef01234567",
             "dirty": False,
         },
+        "observable_contract": {
+            "public_input_or_action": "Пользователь повторно отправляет платёж",
+            "result_shape": "Один результат с идентификатором операции",
+            "failures": "Явная ошибка без скрытого повтора",
+            "environment_platforms": "Поддерживаемые сервер и браузеры",
+            "constraints": "Один ключ идемпотентности на запрос",
+            "recovery": "Повтор с тем же ключом возвращает прежний результат",
+        },
         "decisions": [
             {"id": "D-001", "criterion_ids": ["C-001", "C-002"]},
             {"id": "D-002", "criterion_ids": ["C-002"]},
@@ -39,6 +47,7 @@ def valid_manifest():
                 "decision_ids": ["D-001"],
                 "verification": {
                     "type": "automated_test",
+                    "argv": [sys.executable, "-c", "print('ok')"],
                     "procedure": "Запустить тест повторной отправки",
                     "expected": "Код завершения 0",
                 },
@@ -116,6 +125,24 @@ class ValidateStandardTests(unittest.TestCase):
         manifest["criteria"][0]["verification"]["type"] = "looks_good"
         result = validate_standard(*documents(manifest))
         self.assert_error(result, "verification.kind")
+
+    def test_rejects_machine_verification_without_argv(self):
+        manifest = valid_manifest()
+        del manifest["criteria"][0]["verification"]["argv"]
+        result = validate_standard(*documents(manifest))
+        self.assert_error(result, "verification.argv")
+
+    def test_rejects_shell_even_with_argv(self):
+        manifest = valid_manifest()
+        manifest["criteria"][0]["verification"]["shell"] = False
+        result = validate_standard(*documents(manifest))
+        self.assert_error(result, "verification.shell")
+
+    def test_rejects_incomplete_observable_contract(self):
+        manifest = valid_manifest()
+        del manifest["observable_contract"]["recovery"]
+        result = validate_standard(*documents(manifest))
+        self.assert_error(result, "observable_contract.recovery")
 
     def test_accepts_non_git_source(self):
         manifest = valid_manifest()
