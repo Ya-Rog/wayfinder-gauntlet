@@ -64,7 +64,7 @@ class GauntletCliTests(unittest.TestCase):
             },
             "decisions": [{"id": "D-001", "criterion_ids": ["C-001"]}],
             "criteria": [{
-                "id": "C-001", "decision_ids": ["D-001"],
+                "id": "C-001", "statement": "Результат наблюдаем", "decision_ids": ["D-001"],
                 "verification": verification or {
                     "type": "automated_test",
                     "argv": [sys.executable, "-c", "from pathlib import Path; raise SystemExit(0 if Path('result.txt').is_file() else 1)"],
@@ -130,6 +130,14 @@ class GauntletCliTests(unittest.TestCase):
         plan = self.write_plan([self.task("one", criteria=["C-999"])], [{"id": "C-999", "description": "Чужой"}])
         self.assertIn("точно совпадать", self.cli("init", "--run-id", "mismatch", "--plan", str(plan), ok=False).stderr)
 
+    def test_plan_cannot_replace_frozen_statement(self) -> None:
+        plan = self.write_plan(
+            [self.task("one")],
+            [{"id": "C-001", "description": "Подменённая формулировка"}],
+        )
+        result = self.cli("init", "--run-id", "substitution", "--plan", str(plan), ok=False)
+        self.assertIn("не совпадает с замороженным statement", result.stderr)
+
     def test_rejects_cycle_and_parallel_overlap(self) -> None:
         cycle = self.write_plan([self.task("a", depends_on=["b"]), self.task("b", depends_on=["a"])])
         self.assertIn("цикл", self.cli("init", "--run-id", "cycle", "--plan", str(cycle), ok=False).stderr.lower())
@@ -176,13 +184,39 @@ class GauntletCliTests(unittest.TestCase):
         branch_head = self.git("rev-parse", "integration/integration-mutation").stdout.strip()
         self.assertEqual(branch_head, self.baseline)
 
+    def test_integrator_must_be_independent_from_builders_and_reviewers(self) -> None:
+        _, sha = self.prepare_candidate("roles-builder")
+        self.cli("submit", "--run-id", "roles-builder", "--task", "one", "--commit", sha)
+        self.cli("review-record", "--run-id", "roles-builder", "--task", "one", "--reviewer", "critic", "--critic-session", "roles-review-1", "--verdict", "pass")
+        self.cli("accept", "--run-id", "roles-builder", "--task", "one")
+        builder_result = self.cli("integrate", "--run-id", "roles-builder", "--task", "one", "--integrator", "builder-1", ok=False)
+        self.assertIn("отличаться от всех создателей и критиков", builder_result.stderr)
+
+        _, sha = self.prepare_candidate("roles-reviewer")
+        self.cli("submit", "--run-id", "roles-reviewer", "--task", "one", "--commit", sha)
+        self.cli("review-record", "--run-id", "roles-reviewer", "--task", "one", "--reviewer", "critic", "--critic-session", "roles-review-2", "--verdict", "pass")
+        self.cli("accept", "--run-id", "roles-reviewer", "--task", "one")
+        reviewer_result = self.cli("integrate", "--run-id", "roles-reviewer", "--task", "one", "--integrator", "critic", ok=False)
+        self.assertIn("отличаться от всех создателей и критиков", reviewer_result.stderr)
+
+    def test_candidate_change_after_accept_blocks_integration(self) -> None:
+        worktree, sha = self.prepare_candidate("candidate-moved")
+        self.cli("submit", "--run-id", "candidate-moved", "--task", "one", "--commit", sha)
+        self.cli("review-record", "--run-id", "candidate-moved", "--task", "one", "--reviewer", "critic", "--critic-session", "candidate-review", "--verdict", "pass")
+        self.cli("accept", "--run-id", "candidate-moved", "--task", "one")
+        (worktree / "result.txt").write_text("изменено после принятия\n", encoding="utf-8")
+        self.git("add", "result.txt", cwd=worktree)
+        self.git("commit", "-m", "Изменить принятого кандидата", cwd=worktree)
+        result = self.cli("integrate", "--run-id", "candidate-moved", "--task", "one", "--integrator", "integrator", ok=False)
+        self.assertIn("изменился после принятия", result.stderr)
+
     def test_assignment_and_review_packet_are_machine_readable(self) -> None:
         _, sha = self.prepare_candidate("packet")
         assignment = json.loads(self.cli("assignment", "--run-id", "packet", "--task", "one").stdout)
         self.assertTrue(Path(assignment["worktree"]).is_absolute()); self.assertIn("task_base_sha", assignment); self.assertIn("verification", assignment["criteria"][0])
         self.cli("submit", "--run-id", "packet", "--task", "one", "--commit", sha)
         packet = json.loads(self.cli("review-packet", "--run-id", "packet", "--task", "one").stdout)
-        self.assertEqual(packet["candidate_sha"], sha); self.assertIn("diff", packet); self.assertNotIn("builder", json.dumps(packet))
+        self.assertEqual(packet["candidate_sha"], sha); self.assertIn("готово", packet["diff"]); self.assertNotIn("builder", json.dumps(packet))
 
     def advance_to_integrated(self, run_id: str, sha: str, review_session: str = "review-1") -> None:
         self.cli("submit", "--run-id", run_id, "--task", "one", "--commit", sha)

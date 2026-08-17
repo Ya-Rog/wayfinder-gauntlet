@@ -110,13 +110,15 @@ $run-gauntlet
 
 ## Разработка и проверка
 
-Статические проверки документации не требуют сторонних библиотек:
+Все проверки не требуют сторонних библиотек:
 
 ```text
+python -m unittest discover -s skills/wayfinder-clarify/tests -p "test_*.py"
+python -m unittest discover -s skills/run-gauntlet/tests -p "test_*.py"
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-Они проверяют отсутствие незавершённых меток, работоспособность локальных ссылок и наличие обязательных разделов. Испытания внутренних программ и сценариев исполнения описаны отдельно в [docs/testing.md](docs/testing.md).
+Они проверяют валидатор стандарта, полный автомат исполнения и публичную документацию. Подробная стратегия описана в [docs/testing.md](docs/testing.md).
 
 ## Лицензия
 
