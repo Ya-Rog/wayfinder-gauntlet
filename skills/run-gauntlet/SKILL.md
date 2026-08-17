@@ -1,85 +1,110 @@
 ---
 name: run-gauntlet
-description: [TODO: Complete and informative explanation of what the skill does and when to use it. Include WHEN to use this skill - specific scenarios, file types, or tasks that trigger it.]
+description: >-
+  Реализовать уже сформулированную сложную задачу по замороженным
+  `.wayfinder/map.md` и `.wayfinder/answer-key.md` силами нескольких субагентов:
+  построить граф работ, изолировать пишущих агентов ветками и рабочими деревьями
+  Git, независимо проверить каждый результат, последовательно собрать проверенную
+  интеграционную ветку и подтвердить все критерии свидетельствами. Использовать
+  по просьбам «запусти Gauntlet», «реализуй по карте Wayfinder», «выполни это
+  многоагентно», «доведи до прохождения всех критериев» или когда цена скрытой
+  недореализации выше стоимости строгой проверки. Не использовать для постановки
+  задачи, одиночной мелкой правки и проектов без Git.
 ---
 
 # Run Gauntlet
 
-## Overview
+Превратить подтверждённый стандарт результата в проверенную интеграционную ветку. Не менять стандарт во время исполнения и не сливать результат в основную ветку без отдельного разрешения человека.
 
-[TODO: 1-2 sentences explaining what this skill enables]
+## Обязательные условия
 
-## Structuring This Skill
+1. Найти корень Git-репозитория и прочитать полностью `.wayfinder/map.md` и `.wayfinder/answer-key.md`.
+2. Остановиться, если файлов нет, они не подтверждены пользователем, не закоммичены, рабочее дерево содержит пользовательские изменения или задача требует пересмотра стандарта. Для пересмотра снова вызвать скилл постановки задачи.
+3. Прочитать перед планированием [граф и состояния](references/graph-and-states.md), перед делегированием — [роли](references/roles.md) и [изоляцию Git](references/git-isolation.md), перед проверкой — [критику и свидетельства](references/criticism-and-evidence.md).
+4. Использовать `python scripts/gauntlet.py` как источник правды о состоянии запуска. Не править `.gauntlet/runs/<run-id>/manifest.json` вручную.
 
-[TODO: Choose the structure that best fits this skill's purpose. Common patterns:
+## Порядок работы
 
-**1. Workflow-Based** (best for sequential processes)
-- Works well when there are clear step-by-step procedures
-- Example: DOCX skill with "Workflow Decision Tree" -> "Reading" -> "Creating" -> "Editing"
-- Structure: ## Overview -> ## Workflow Decision Tree -> ## Step 1 -> ## Step 2...
+### 1. Построить исполнимый граф
 
-**2. Task-Based** (best for tool collections)
-- Works well when the skill offers different operations/capabilities
-- Example: PDF skill with "Quick Start" -> "Merge PDFs" -> "Split PDFs" -> "Extract Text"
-- Structure: ## Overview -> ## Quick Start -> ## Task Category 1 -> ## Task Category 2...
+Преобразовать карту и ключ в `plan.json` по схеме из [графа и состояний](references/graph-and-states.md). Каждая вершина должна иметь наблюдаемый результат, зависимости, критерии, команды проверок как массивы аргументов, исключительное владение путями, интерфейсами и общими ресурсами.
 
-**3. Reference/Guidelines** (best for standards or specifications)
-- Works well for brand guidelines, coding standards, or requirements
-- Example: Brand styling with "Brand Guidelines" -> "Colors" -> "Typography" -> "Features"
-- Structure: ## Overview -> ## Guidelines -> ## Specifications -> ## Usage...
+Не разделять работу по удобным названиям слоёв. Разделять по независимо проверяемым вертикальным результатам. Если две вершины меняют один файл, публичный интерфейс, миграцию, файл зависимостей или общий ресурс, связать их зависимостью либо выделить общего предшественника.
 
-**4. Capabilities-Based** (best for integrated systems)
-- Works well when the skill provides multiple interrelated features
-- Example: Product Management with "Core Capabilities" -> numbered capability list
-- Structure: ## Overview -> ## Core Capabilities -> ### 1. Feature -> ### 2. Feature...
+Инициализировать запуск:
 
-Patterns can be mixed and matched as needed. Most skills combine patterns (e.g., start with task-based, add workflow for complex operations).
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py init --run-id <идентификатор> --plan <путь-к-plan.json>
+```
 
-Delete this entire "Structuring This Skill" section when done - it's just guidance.]
+Инициализация фиксирует исходный SHA, хеш стандарта и снимок главного рабочего дерева. Любое последующее расхождение останавливает команды.
 
-## [TODO: Replace with the first main section based on chosen structure]
+### 2. Исполнять готовую границу графа
 
-[TODO: Add content here. See examples in existing skills:
-- Code samples for technical skills
-- Decision trees for complex workflows
-- Concrete examples with realistic user requests
-- References to scripts/templates/references as needed]
+Для всех вершин в состоянии `ready` создавать рабочие деревья и назначать создателей:
 
-## Resources (optional)
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py prepare --run-id <идентификатор> --task <задача> --builder <сеанс-создателя>
+```
 
-Create only the resource directories this skill actually needs. Delete this section if no resources are required.
+Делегировать каждую вершину отдельному субагенту. Передать ему абсолютный путь рабочего дерева, исходный SHA, разрешённые пути, критерии, команды проверок и запрет трогать `.wayfinder`. Не полагаться на общий текущий каталог: субагенты Codex видят одну файловую систему и технически способны выйти в соседнее дерево.
 
-### scripts/
-Executable code (Python/Bash/etc.) that can be run directly to perform specific operations.
+Создатель возвращает только коммит, список изменённых файлов, выполненные команды и ограничения. Затем зарегистрировать кандидат:
 
-**Examples from other skills:**
-- PDF skill: `fill_fillable_fields.py`, `extract_form_field_info.py` - utilities for PDF manipulation
-- DOCX skill: `document.py`, `utilities.py` - Python modules for document processing
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py submit --run-id <идентификатор> --task <задача> --commit <SHA>
+```
 
-**Appropriate for:** Python scripts, shell scripts, or any executable code that performs automation, data processing, or specific operations.
+Команда отклоняет незакоммиченные изменения, чужого предка, изменение стандарта и выход за разрешённые пути.
 
-**Note:** Scripts may be executed without loading into context, but can still be read by Codex for patching or environment adjustments.
+### 3. Проверять чужими глазами
 
-### references/
-Documentation and reference material intended to be loaded into context to inform Codex's process and thinking.
+Назначить свежего критика, не видевшего рассуждений создателя. Передать только стандарт, исходный SHA, разницу и способы воспроизведения. Критик не исправляет код. Он возвращает вердикт и находки с доказательствами.
 
-**Examples from other skills:**
-- Product management: `communication.md`, `context_building.md` - detailed workflow guides
-- BigQuery: API reference documentation and query examples
-- Finance: Schema documentation, company policies
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py review-record --run-id <идентификатор> --task <задача> --reviewer <агент> --critic-session <новый-сеанс> --verdict pass
+```
 
-**Appropriate for:** In-depth documentation, API references, database schemas, comprehensive guides, or any detailed information that Codex should reference while working.
+Для провала добавить `--findings <findings.json>`. Исправление делает исходный создатель новым коммитом, после чего `submit` и проверка повторяются. Принять ветку можно только после успешной независимой проверки точного SHA:
 
-### assets/
-Files not intended to be loaded into context, but rather used within the output Codex produces.
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py accept --run-id <идентификатор> --task <задача>
+```
 
-**Examples from other skills:**
-- Brand styling: PowerPoint template files (.pptx), logo files
-- Frontend builder: HTML/React boilerplate project directories
-- Typography: Font files (.ttf, .woff2)
+### 4. Интегрировать последовательно
 
-**Appropriate for:** Templates, boilerplate code, document templates, images, icons, fonts, or any files meant to be copied or used in the final output.
+Единственный интегратор владеет `integration/<run-id>` и её рабочим деревом:
 
----
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py integrate --run-id <идентификатор> --task <задача> --integrator <сеанс-интегратора>
+```
 
-**Not every skill requires all three types of resources.**
+Интегрировать только в топологическом порядке. При смысловом конфликте интегратор не импровизирует: команда отменяет незавершённое слияние, а ведущий добавляет исправительную вершину или возвращает работу владельцу. Зависимая вершина становится `ready` лишь после интеграции всех предшественников и стартует от интеграционного SHA, который их содержит.
+
+### 5. Доказать целое
+
+После каждого изменения интеграционного SHA прежние свидетельства считаются устаревшими. На окончательном SHA прогнать сквозные проверки и назначить свежих критиков по независимым направлениям. Для каждого пункта ключа сохранить наблюдаемое свидетельство:
+
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py evidence-record --run-id <идентификатор> --criterion <критерий> --kind test --summary "Что доказано" --reference "команда, лог или артефакт" --recorded-by <критик>
+```
+
+Завершить запуск:
+
+```powershell
+python <путь-к-скиллу>/scripts/gauntlet.py finalize --run-id <идентификатор>
+```
+
+`finalize` требует интеграции всех вершин, свидетельств по всем критериям на текущем SHA и успешных общих проверок. Он оставляет проверенную ветку `integration/<run-id>` в состоянии `awaiting_human_approval`. Не сливать её, не публиковать, не удалять ветки и рабочие деревья без явного разрешения пользователя.
+
+## Управление отклонениями
+
+- Если реализация обнаружила ошибку или пропуск в `.wayfinder`, остановить затронутую часть. Не «уточнять» стандарт молча.
+- Если пользователь изменил основную ветку или рабочее дерево, завершить текущую команду ошибкой. Новый исходный SHA требует нового запуска.
+- Если субагент сообщил об успехе, но коммит, разница или команды этого не доказывают, считать работу невыполненной.
+- Если доступных субагентов меньше готовых вершин, исполнять граф волнами. Число агентов не является мерой качества.
+- Для проекта без Git этот скилл неприменим: сначала создать безопасный Git-репозиторий с разрешения пользователя либо выбрать иной процесс.
+
+## Результат пользователю
+
+Сообщить идентификатор запуска, итоговый SHA и ветку, таблицу критериев со свидетельствами, непринятые ограничения и точное действие, которое требует разрешения. Явно сказать, что основная ветка не изменена.
