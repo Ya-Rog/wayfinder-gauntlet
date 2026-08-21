@@ -1,6 +1,0 @@
-interface:
-  display_name: "Wayfinder: постановка задачи"
-  short_description: "Формулирует цель и двоичные критерии готовности"
-  default_prompt: "Используй $wayfinder-clarify, чтобы исследовать контекст, расчистить решения и подготовить подтверждаемый стандарт результата без реализации."
-policy:
-  allow_implicit_invocation: true

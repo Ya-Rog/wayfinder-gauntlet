@@ -1,0 +1,27 @@
+{
+  "name": "wayfinder-gauntlet",
+  "version": "0.2.0",
+  "description": "Плагин выбора и выполнения проверяемой разработки: от соразмерной проверки до Unlazy Parallel и Wayfinder Mini с Gauntlet.",
+  "author": {
+    "name": "Ya-Rog",
+    "url": "https://github.com/Ya-Rog"
+  },
+  "homepage": "https://github.com/Ya-Rog/wayfinder-gauntlet",
+  "repository": "https://github.com/Ya-Rog/wayfinder-gauntlet",
+  "license": "MIT",
+  "keywords": ["agent-skills", "verification", "multi-agent", "wayfinder", "gauntlet", "unlazy"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Wayfinder Gauntlet",
+    "shortDescription": "Выбор режима и проверяемая многоагентная разработка",
+    "longDescription": "Помогает выбрать между проверяемой разработкой, самостоятельным Unlazy Parallel и строгой связкой Wayfinder Mini с Gauntlet, а затем выполнить выбранный процесс с понятными гарантиями.",
+    "developerName": "Ya-Rog",
+    "category": "Productivity",
+    "capabilities": ["Write"],
+    "defaultPrompt": [
+      "Помоги выбрать режим разработки для этой задачи.",
+      "Сравни Unlazy Parallel и Wayfinder Mini с Gauntlet.",
+      "Запусти строгую реализацию по подтверждённому стандарту."
+    ]
+  }
+}

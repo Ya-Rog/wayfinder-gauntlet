@@ -1,0 +1,6 @@
+interface:
+  display_name: "Wayfinder Mini: постановка задачи"
+  short_description: "Готовит подтверждённый стандарт для Gauntlet"
+  default_prompt: "Используй $wayfinder-mini, чтобы исследовать контекст, расчистить решения и подготовить подтверждаемый стандарт результата без реализации."
+policy:
+  allow_implicit_invocation: false

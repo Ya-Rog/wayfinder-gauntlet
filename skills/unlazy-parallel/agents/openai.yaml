@@ -1,0 +1,7 @@
+interface:
+  display_name: "Unlazy Parallel"
+  short_description: "Параллельное дерево задач с проверяемыми воротами"
+  default_prompt: "Используй $unlazy-parallel: разложи существенную задачу в дерево, зафиксируй проверяемые ворота и веди готовые листья через параллельный диспетчер до подтверждённого результата."
+
+policy:
+  allow_implicit_invocation: false

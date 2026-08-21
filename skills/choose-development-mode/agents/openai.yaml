@@ -1,0 +1,7 @@
+interface:
+  display_name: "Выбрать режим разработки"
+  short_description: "Сравнивает режимы и предлагает понятный маршрут"
+  default_prompt: "Используй $choose-development-mode, чтобы объяснить варианты и предложить подходящий режим для этой задачи."
+
+policy:
+  allow_implicit_invocation: true

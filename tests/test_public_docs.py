@@ -54,7 +54,14 @@ class PublicDocumentationTests(unittest.TestCase):
 
     def test_usage_documents_all_invocation_forms(self):
         usage = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
-        for invocation in ("$wayfinder-clarify", "$run-gauntlet", "/skills"):
+        for invocation in (
+            "$choose-development-mode",
+            "$verified-development",
+            "$wayfinder-mini",
+            "$run-gauntlet",
+            "$unlazy-parallel",
+            "/skills",
+        ):
             with self.subTest(invocation=invocation):
                 self.assertIn(invocation, usage)
 

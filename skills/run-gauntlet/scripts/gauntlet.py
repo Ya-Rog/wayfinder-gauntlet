@@ -263,14 +263,15 @@ def assert_clean_standard_at_init(repo: Path, head: str) -> str:
 
 
 def load_wayfinder_validator() -> Any:
-    validator_path = (
-        Path(__file__).resolve().parents[2]
-        / "wayfinder-clarify"
-        / "scripts"
-        / "validate_standard.py"
+    skills_root = Path(__file__).resolve().parents[2]
+    candidates = (
+        skills_root / "wayfinder-mini" / "scripts" / "validate_standard.py",
+        skills_root / "wayfinder-clarify" / "scripts" / "validate_standard.py",
     )
-    if not validator_path.is_file():
-        raise GauntletError(f"Не найден соседний валидатор Wayfinder: {validator_path}")
+    validator_path = next((path for path in candidates if path.is_file()), None)
+    if validator_path is None:
+        rendered = ", ".join(str(path) for path in candidates)
+        raise GauntletError(f"Не найден соседний валидатор Wayfinder Mini: {rendered}")
     spec = importlib.util.spec_from_file_location("wayfinder_validate_standard", validator_path)
     if spec is None or spec.loader is None:
         raise GauntletError(f"Не удалось загрузить валидатор Wayfinder: {validator_path}")
