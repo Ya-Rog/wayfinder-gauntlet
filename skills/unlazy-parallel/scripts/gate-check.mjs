@@ -59,6 +59,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const REGEX_TIMEOUT_MS = 250;
+const REGEX_WORKER_START_TIMEOUT_MS = 5000;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 
 function parseArgs(argv) {
@@ -413,18 +414,37 @@ function safeRegexMatch(expectation, output) {
   return new Promise((done) => {
     const worker = new Worker(new URL("./lib/regex-worker.mjs", import.meta.url));
     let settled = false;
+    let matchTimer = null;
+    let startupTimer = null;
     const finish = (value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (matchTimer) clearTimeout(matchTimer);
+      if (startupTimer) clearTimeout(startupTimer);
       worker.terminate().catch(() => {});
       done(value);
     };
-    const timer = setTimeout(() => finish({ matched: false, error: "EXPECT regex exceeded " + REGEX_TIMEOUT_MS + "ms" }), REGEX_TIMEOUT_MS);
+    startupTimer = setTimeout(
+      () => finish({ matched: false, error: "EXPECT regex worker startup exceeded " + REGEX_WORKER_START_TIMEOUT_MS + "ms" }),
+      REGEX_WORKER_START_TIMEOUT_MS,
+    );
+    worker.once("online", () => {
+      if (settled) return;
+      clearTimeout(startupTimer);
+      startupTimer = null;
+      matchTimer = setTimeout(
+        () => finish({ matched: false, error: "EXPECT regex exceeded " + REGEX_TIMEOUT_MS + "ms" }),
+        REGEX_TIMEOUT_MS,
+      );
+      try {
+        worker.postMessage({ source: expectation.source, flags: expectation.flags, output });
+      } catch (error) {
+        finish({ matched: false, error: error.message });
+      }
+    });
     worker.once("message", (message) => finish(message));
     worker.once("error", (error) => finish({ matched: false, error: error.message }));
     worker.once("exit", (code) => { if (code !== 0) finish({ matched: false, error: "EXPECT worker exited " + code }); });
-    worker.postMessage({ source: expectation.source, flags: expectation.flags, output });
   });
 }
 

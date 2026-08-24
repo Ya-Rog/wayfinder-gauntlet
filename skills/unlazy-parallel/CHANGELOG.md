@@ -7,6 +7,7 @@
 - Add direct `CHECK-ARGV` execution, declared expected exit codes and frozen criterion polarity.
 - Make imported root criteria mandatory: `ABANDON` remains a visible handover for ordinary gates but cannot resolve them.
 - Keep the heavy skill explicit-only under the plugin name `unlazy-parallel`.
+- На Windows отсчитывать защитный предел регулярного выражения после готовности отдельного потока; запуск потока ограничивать отдельно пятью секундами.
 
 ## Unreleased, target 2.1.0
 
