@@ -60,6 +60,7 @@ class PublicDocumentationTests(unittest.TestCase):
             "$wayfinder-mini",
             "$run-gauntlet",
             "$unlazy-parallel",
+            "$sync-upstreams",
             "/skills",
         ):
             with self.subTest(invocation=invocation):

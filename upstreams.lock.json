@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "baseline_observed_at": "2026-08-24",
+  "sources": [
+    {
+      "id": "wayfinder",
+      "display_name": "Wayfinder и связанные скиллы Matt Pocock",
+      "repository_url": "https://github.com/mattpocock/skills.git",
+      "branch": "main",
+      "baseline_commit": "5b15a47f2d7150f545fbcacbfe381787fc0230dc",
+      "relationship": "semantic-port",
+      "tracked_paths": [
+        "skills/engineering/wayfinder",
+        "skills/productivity/grilling",
+        "skills/engineering/to-spec"
+      ],
+      "local_targets": [
+        "skills/wayfinder-mini"
+      ],
+      "lineage": [
+        {
+          "path": "skills/engineering/wayfinder",
+          "source_revision": "321658273cb1d20b76026717d027d505790106d4"
+        },
+        {
+          "path": "skills/productivity/grilling",
+          "source_revision": "85f83d3fde1d3a90d5c9a657f6998c79a6c37308"
+        },
+        {
+          "path": "skills/engineering/to-spec",
+          "source_revision": "5c89081d4bbeb3d039a42093653f90bb698d780e"
+        }
+      ],
+      "notice_or_license": "THIRD_PARTY_NOTICES.md",
+      "invariants": [
+        "Wayfinder Mini остаётся нейтральным постановщиком в пределах одной сессии и двух выходных файлов",
+        "Полный Wayfinder не устанавливается и не копируется в этот плагин",
+        "Одобренный стандарт не содержит полей конкретного исполнителя"
+      ]
+    },
+    {
+      "id": "gauntlet",
+      "display_name": "Gauntlet Loop из Claude-of-Duty",
+      "repository_url": "https://github.com/mshumer/Claude-of-Duty.git",
+      "branch": "main",
+      "baseline_commit": "d9b237b75c9304ab8d9ef4cfa0c3568c7c11a853",
+      "relationship": "conceptual-derivative",
+      "tracked_paths": [
+        "prompt.md"
+      ],
+      "local_targets": [
+        "skills/run-gauntlet"
+      ],
+      "lineage": [
+        {
+          "path": "prompt.md",
+          "source_revision": "8733c42fb29a3357ecd774ff97d5606dd3672f84"
+        }
+      ],
+      "notice_or_license": "THIRD_PARTY_NOTICES.md",
+      "invariants": [
+        "Локальная реализация является самостоятельной производной идеи, а не автоматической копией prompt.md",
+        "Точные критерии Wayfinder сохраняются без переформулирования",
+        "Создатели, критики и интегратор разделены, а пишущие задачи изолированы Git worktree"
+      ]
+    },
+    {
+      "id": "unlazy",
+      "display_name": "Unlazy Leonxlnx",
+      "repository_url": "https://github.com/Leonxlnx/unlazy.git",
+      "branch": "main",
+      "baseline_commit": "754d9a68109e39b836cc72a39fb9a823f9d6b613",
+      "relationship": "modified-code",
+      "tracked_paths": [
+        "SKILL.md",
+        "scripts",
+        "references",
+        "templates",
+        "CHANGELOG.md"
+      ],
+      "local_targets": [
+        "skills/unlazy-parallel"
+      ],
+      "lineage": [
+        {
+          "path": ".",
+          "source_revision": "754d9a68109e39b836cc72a39fb9a823f9d6b613"
+        }
+      ],
+      "notice_or_license": "THIRD_PARTY_NOTICES.md",
+      "invariants": [
+        "Upstream-ядро Unlazy переносится отдельно от локального адаптера Wayfinder",
+        "Все критерии Wayfinder становятся обязательными корневыми воротами и не могут быть брошены",
+        "Команды проверок передаются массивами argv без shell и без второго локального диспетчера"
+      ]
+    }
+  ]
+}

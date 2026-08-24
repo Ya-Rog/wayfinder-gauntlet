@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,11 +20,12 @@ from typing import Any, Iterable
 
 
 STANDARD_FILES = (".wayfinder/map.md", ".wayfinder/answer-key.md")
+EXECUTOR_CHOICE_ROOT = ".wayfinder-runs/choices"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SCHEMA_VERSION = 1
 OUTPUT_LIMIT = 12_000
-MACHINE_VERIFICATION_TYPES = {"automated_test", "command", "static_analysis"}
-ARTIFACT_VERIFICATION_TYPES = {"manual_observation", "artifact_inspection"}
+AUTOMATED_VERIFICATION_MODE = "automated"
+ARTIFACT_VERIFICATION_MODES = {"manual", "inspection"}
 MUTATING_COMMANDS = {
     "init", "prepare", "submit", "review-record", "accept", "integrate",
     "evidence-record", "finalize",
@@ -142,6 +144,125 @@ def manifest_path(repo: Path, run_id: str) -> Path:
     return repo / ".gauntlet" / "runs" / run_id / "manifest.json"
 
 
+def executor_choice_path(repo: Path, contract_sha256: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{64}", contract_sha256):
+        raise GauntletError("Некорректный хеш контракта для выбора исполнителя")
+    return repo / EXECUTOR_CHOICE_ROOT / contract_sha256 / "choice.json"
+
+
+def _executor_choice(contract_sha256: str, executor: str) -> dict[str, Any]:
+    if executor not in {"gauntlet", "unlazy"}:
+        raise GauntletError(f"Неизвестный тип исполнителя: {executor}")
+    return {
+        "schema_version": 1,
+        "contract_sha256": contract_sha256,
+        "executor": executor,
+    }
+
+
+def _matches_executor_choice(actual: Any, expected: dict[str, Any]) -> bool:
+    """Сравнить семантику JSON строго, не приравнивая bool к числу."""
+
+    return (
+        isinstance(actual, dict)
+        and set(actual) == {"schema_version", "contract_sha256", "executor"}
+        and type(actual["schema_version"]) is int
+        and actual["schema_version"] == 1
+        and isinstance(actual["contract_sha256"], str)
+        and actual["contract_sha256"] == expected["contract_sha256"]
+        and isinstance(actual["executor"], str)
+        and actual["executor"] == expected["executor"]
+    )
+
+
+def _is_reparse_point(info: os.stat_result) -> bool:
+    attributes = getattr(info, "st_file_attributes", 0)
+    flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(attributes & flag)
+
+
+def _ensure_real_choice_directory(path: Path, *, create: bool) -> None:
+    if not os.path.lexists(path):
+        if not create:
+            raise GauntletError(f"Отсутствует каталог выбора исполнителя: {path}")
+        try:
+            path.mkdir()
+        except FileExistsError:
+            pass
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or _is_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
+        raise GauntletError(
+            f"Каталог выбора исполнителя должен быть обычным каталогом, а не ссылкой: {path}"
+        )
+
+
+def _choice_directories(repo: Path, contract_sha256: str, *, create: bool) -> None:
+    runs = repo / ".wayfinder-runs"
+    choices = runs / "choices"
+    contract = choices / contract_sha256
+    for path in (runs, choices, contract):
+        _ensure_real_choice_directory(path, create=create)
+
+
+def assert_executor_choice(repo: Path, contract_sha256: str, executor: str) -> None:
+    path = executor_choice_path(repo, contract_sha256)
+    _choice_directories(repo, contract_sha256, create=False)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise GauntletError(f"Отсутствует закреплённый выбор исполнителя: {path}") from exc
+    if stat.S_ISLNK(info.st_mode) or _is_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+        raise GauntletError(f"Запись выбора исполнителя должна быть обычным файлом: {path}")
+    expected = _executor_choice(contract_sha256, executor)
+    actual = read_json(path)
+    if not _matches_executor_choice(actual, expected):
+        chosen = actual.get("executor") if isinstance(actual, dict) else None
+        if chosen not in {"gauntlet", "unlazy"} or chosen == executor:
+            raise GauntletError(
+                "Некорректная запись выбора исполнителя; ожидается точный объект "
+                "schema_version, contract_sha256 и executor. Не исправляйте выбор вручную."
+            )
+        raise GauntletError(
+            "Для этой точной редакции стандарта уже выбран другой исполнитель"
+            + (f": {chosen}" if chosen else "")
+            + ". Для смены создайте и заново одобрите новую редакцию Wayfinder."
+        )
+
+
+def claim_executor_choice(repo: Path, contract_sha256: str, executor: str) -> None:
+    """Атомарно и необратимо закрепить тип исполнителя за точным контрактом."""
+
+    path = executor_choice_path(repo, contract_sha256)
+    expected = _executor_choice(contract_sha256, executor)
+    if path.exists():
+        assert_executor_choice(repo, contract_sha256, executor)
+        return
+    _choice_directories(repo, contract_sha256, create=True)
+    lock = path.with_suffix(".lock")
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as exc:
+        raise GauntletError("Выбор исполнителя уже фиксируется другим процессом") from exc
+    try:
+        if path.exists():
+            assert_executor_choice(repo, contract_sha256, executor)
+            return
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(expected, ensure_ascii=False, sort_keys=True))
+            stream.flush()
+            os.fsync(stream.fileno())
+        fd = -1
+        atomic_write_json(path, expected)
+        assert_executor_choice(repo, contract_sha256, executor)
+    finally:
+        if isinstance(locals().get("fd"), int) and fd >= 0:
+            os.close(fd)
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def validate_id(value: str, label: str) -> None:
     if not ID_RE.fullmatch(value):
         raise GauntletError(
@@ -175,6 +296,8 @@ def main_status(repo: Path) -> str:
         ".",
         ":(exclude).gauntlet",
         ":(exclude).gauntlet/**",
+        ":(exclude).wayfinder-runs",
+        ":(exclude).wayfinder-runs/**",
     )
     return result.stdout
 
@@ -264,14 +387,9 @@ def assert_clean_standard_at_init(repo: Path, head: str) -> str:
 
 def load_wayfinder_validator() -> Any:
     skills_root = Path(__file__).resolve().parents[2]
-    candidates = (
-        skills_root / "wayfinder-mini" / "scripts" / "validate_standard.py",
-        skills_root / "wayfinder-clarify" / "scripts" / "validate_standard.py",
-    )
-    validator_path = next((path for path in candidates if path.is_file()), None)
-    if validator_path is None:
-        rendered = ", ".join(str(path) for path in candidates)
-        raise GauntletError(f"Не найден соседний валидатор Wayfinder Mini: {rendered}")
+    validator_path = skills_root / "wayfinder-mini" / "scripts" / "validate_standard.py"
+    if not validator_path.is_file():
+        raise GauntletError(f"Не найден соседний валидатор Wayfinder Mini 2.0: {validator_path}")
     spec = importlib.util.spec_from_file_location("wayfinder_validate_standard", validator_path)
     if spec is None or spec.loader is None:
         raise GauntletError(f"Не удалось загрузить валидатор Wayfinder: {validator_path}")
@@ -299,6 +417,7 @@ def validate_frozen_standard(repo: Path) -> dict[str, Any]:
 
 
 def guard(repo: Path, manifest: dict[str, Any]) -> None:
+    assert_executor_choice(repo, manifest["contract_sha256"], "gauntlet")
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
     if head != manifest["run_baseline_sha"]:
         raise GauntletError(
@@ -328,6 +447,8 @@ def normalize_allowed_path(value: Any) -> str:
         raise GauntletError(".wayfinder не может принадлежать исполнительной задаче")
     if normalized == ".gauntlet/" or normalized.startswith(".gauntlet/"):
         raise GauntletError(".gauntlet зарезервирован реестром")
+    if normalized == ".wayfinder-runs/" or normalized.startswith(".wayfinder-runs/"):
+        raise GauntletError(".wayfinder-runs зарезервирован выбором исполнителя")
     return normalized
 
 
@@ -362,6 +483,54 @@ def validate_string_list(value: Any, label: str) -> list[str]:
     if len(value) != len(set(value)):
         raise GauntletError(f"{label} содержит повторы")
     return list(value)
+
+
+def normalize_automation(value: Any, label: str) -> dict[str, Any]:
+    """Проверить исполнительную команду без оболочки и вернуть независимую копию."""
+
+    if not isinstance(value, dict):
+        raise GauntletError(f"{label} должен быть объектом")
+    unknown = set(value) - {"argv", "expected_exit_code", "stdout_contains", "stdout_regex"}
+    if unknown:
+        raise GauntletError(f"{label} содержит неизвестные поля: {sorted(unknown)}")
+    argv = value.get("argv")
+    commands = validate_commands([argv], f"{label}.argv")
+    expected_exit_code = value.get("expected_exit_code")
+    if not isinstance(expected_exit_code, int) or isinstance(expected_exit_code, bool):
+        raise GauntletError(f"{label}.expected_exit_code должен быть целым числом")
+    result: dict[str, Any] = {
+        "argv": commands[0],
+        "expected_exit_code": expected_exit_code,
+    }
+    for field in ("stdout_contains", "stdout_regex"):
+        if field not in value:
+            continue
+        text = value[field]
+        if not isinstance(text, str) or not text:
+            raise GauntletError(f"{label}.{field} должен быть непустой строкой")
+        result[field] = text
+    if "stdout_regex" in result:
+        try:
+            re.compile(result["stdout_regex"])
+        except re.error as exc:
+            raise GauntletError(f"{label}.stdout_regex содержит некорректное выражение: {exc}") from exc
+    return result
+
+
+def automation_checks(record: dict[str, Any], automation: dict[str, Any]) -> dict[str, bool]:
+    """Сопоставить фактический запуск со всеми замороженными ожиданиями."""
+
+    return {
+        "expected_exit_code": record["returncode"] == automation["expected_exit_code"],
+        "stdout_contains": (
+            "stdout_contains" not in automation
+            or automation["stdout_contains"] in record["stdout"]
+        ),
+        "stdout_regex": (
+            "stdout_regex" not in automation
+            or re.search(automation["stdout_regex"], record["stdout"]) is not None
+        ),
+    }
 
 
 def reachable(tasks: dict[str, dict[str, Any]], source: str, target: str) -> bool:
@@ -403,7 +572,14 @@ def validate_plan(raw: Any, standard: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(description, str) or not description.strip():
             raise GauntletError(f"Критерий {criterion_id} не имеет описания")
         criterion_ids.add(criterion_id)
-        criteria.append({"id": criterion_id, "description": description.strip()})
+        plan_automation = item.get("automation")
+        criteria.append(
+            {
+                "id": criterion_id,
+                "description": description,
+                "plan_automation": plan_automation,
+            }
+        )
 
     standard_criteria = standard.get("criteria")
     if not isinstance(standard_criteria, list):
@@ -419,14 +595,54 @@ def validate_plan(raw: Any, standard: dict[str, Any]) -> dict[str, Any]:
         statement = frozen.get("statement")
         if not isinstance(statement, str) or not statement.strip():
             raise GauntletError(f"Замороженный критерий {criterion['id']} не имеет statement")
-        if criterion["description"] != statement.strip():
+        if criterion["description"] != statement:
             raise GauntletError(
                 f"Описание критерия {criterion['id']} в plan.json не совпадает с замороженным statement"
             )
-        criterion["description"] = statement.strip()
-        criterion["statement"] = statement.strip()
-        criterion["decision_ids"] = list(frozen["decision_ids"])
-        criterion["verification"] = json.loads(json.dumps(frozen["verification"], ensure_ascii=False))
+        polarity = frozen.get("polarity")
+        if polarity not in {"must", "must_not"}:
+            raise GauntletError(f"Замороженный критерий {criterion['id']} имеет неверную polarity")
+        decision_ids = frozen.get("decision_ids", [])
+        if not isinstance(decision_ids, list) or any(not isinstance(item, str) for item in decision_ids):
+            raise GauntletError(f"Замороженный критерий {criterion['id']} имеет неверные decision_ids")
+        verification = frozen.get("verification")
+        if not isinstance(verification, dict):
+            raise GauntletError(f"Замороженный критерий {criterion['id']} не имеет verification")
+        mode = verification.get("mode")
+        if mode not in {AUTOMATED_VERIFICATION_MODE, *ARTIFACT_VERIFICATION_MODES}:
+            raise GauntletError(f"Замороженный критерий {criterion['id']} имеет неверный verification.mode")
+
+        frozen_automation = verification.get("automation")
+        plan_automation = criterion.pop("plan_automation")
+        if frozen_automation is not None:
+            automation = normalize_automation(
+                frozen_automation, f"Стандарт {criterion['id']}.verification.automation"
+            )
+            if plan_automation is not None:
+                raise GauntletError(
+                    f"Критерий {criterion['id']} уже содержит automation в стандарте; "
+                    "plan.json не должен задавать вторую команду"
+                )
+        elif plan_automation is not None:
+            automation = normalize_automation(plan_automation, f"Критерий {criterion['id']}.automation")
+        else:
+            automation = None
+        if mode == AUTOMATED_VERIFICATION_MODE and automation is None:
+            raise GauntletError(
+                f"Автоматизированный критерий {criterion['id']} требует automation "
+                "в стандарте либо в plan.json"
+            )
+        if mode in ARTIFACT_VERIFICATION_MODES and automation is not None:
+            raise GauntletError(
+                f"Критерий {criterion['id']} с режимом {mode} не должен содержать automation"
+            )
+
+        criterion["description"] = statement
+        criterion["statement"] = statement
+        criterion["polarity"] = polarity
+        criterion["decision_ids"] = list(decision_ids)
+        criterion["verification"] = json.loads(json.dumps(verification, ensure_ascii=False))
+        criterion["automation"] = automation
 
     if "exclusions" not in raw:
         raise GauntletError("plan.json обязан содержать exclusions")
@@ -642,6 +858,9 @@ def cmd_init(args: argparse.Namespace) -> None:
     standard = validate_frozen_standard(repo)
     plan_path = Path(args.plan).resolve()
     plan = validate_plan(read_json(plan_path), standard)
+    claim_executor_choice(
+        repo, standard["integrity"]["contract_sha256"], "gauntlet"
+    )
     plan_hash = hashlib.sha256(
         json.dumps(plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -673,7 +892,10 @@ def cmd_init(args: argparse.Namespace) -> None:
         "criteria": plan["criteria"],
         "standard_revision": standard["revision"],
         "standard_criteria": plan["criteria"],
-        "observable_contract": standard["observable_contract"],
+        "contract": standard["contract"],
+        "contract_sha256": standard["integrity"]["contract_sha256"],
+        "approval_sha256": standard["integrity"]["approval_sha256"],
+        "approval": standard["approval"],
         "plan_hash": plan_hash,
         "plan": plan,
         "tasks": tasks,
@@ -888,7 +1110,8 @@ def assignment_payload(manifest: dict[str, Any], task: dict[str, Any]) -> dict[s
         "worktree": str(Path(task["worktree"]).resolve()),
         "task_base_sha": task["task_base_sha"],
         "allowed_paths": task["spec"]["allowed_paths"],
-        "observable_contract": manifest["observable_contract"],
+        "contract": manifest["contract"],
+        "contract_sha256": manifest["contract_sha256"],
         "criteria": criteria,
         "tests": test_commands(manifest, task),
         "exclusions": manifest["plan"]["exclusions"],
@@ -1122,23 +1345,30 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
     if status:
         raise GauntletError("Интеграционное рабочее дерево не чисто:\n" + status)
     verification = criterion["verification"]
-    kind = verification["type"]
+    mode = verification["mode"]
     evidence: dict[str, Any] = {
         "criterion": args.criterion,
-        "kind": kind,
+        "mode": mode,
+        "polarity": criterion["polarity"],
         "verification": verification,
         "recorded_by": recorded_by,
         "critic_session": critic_session,
         "sha": current,
         "recorded_at": now(),
     }
-    if kind in MACHINE_VERIFICATION_TYPES:
+    if mode == AUTOMATED_VERIFICATION_MODE:
+        automation = criterion.get("automation")
+        if not isinstance(automation, dict):
+            raise GauntletError(f"Для критерия {args.criterion} не настроена automation")
         before = tree_fingerprint(worktree)
         record = execute_tests(
-            [verification["argv"]], worktree, manifest["plan"]["test_timeout_seconds"]
+            [automation["argv"]], worktree, manifest["plan"]["test_timeout_seconds"]
         )[0]
         evidence["execution"] = record
-        evidence["valid"] = record["returncode"] == 0
+        checks = automation_checks(record, automation)
+        evidence["automation"] = automation
+        evidence["checks"] = checks
+        evidence["valid"] = all(checks.values())
         try:
             assert_unchanged_after_commands(worktree, before, "Проверка свидетельства")
         except GauntletError:
@@ -1147,9 +1377,9 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
             manifest["evidence"].append(evidence)
             atomic_write_json(path, manifest)
             raise
-    elif kind in ARTIFACT_VERIFICATION_TYPES:
+    elif mode in ARTIFACT_VERIFICATION_MODES:
         if not args.artifact:
-            raise GauntletError(f"{kind} требует --artifact внутри интеграционного рабочего дерева")
+            raise GauntletError(f"{mode} требует --artifact внутри интеграционного рабочего дерева")
         relative, artifact = safe_artifact(worktree, args.artifact)
         evidence["artifact"] = {
             "path": relative,
@@ -1158,7 +1388,7 @@ def cmd_evidence_record(args: argparse.Namespace) -> None:
         }
         evidence["valid"] = True
     else:
-        raise GauntletError(f"Неподдерживаемый тип проверки: {kind}")
+        raise GauntletError(f"Неподдерживаемый режим проверки: {mode}")
     manifest["evidence"].append(evidence)
     atomic_write_json(path, manifest)
     if not evidence["valid"]:
@@ -1194,7 +1424,7 @@ def cmd_finalize(args: argparse.Namespace) -> None:
     if any(not session for session in sessions) or len(sessions) != len(set(sessions)):
         raise GauntletError("Финальные свидетельства требуют уникальные свежие critic-session")
     for item in current_evidence:
-        if item["kind"] in ARTIFACT_VERIFICATION_TYPES:
+        if item["mode"] in ARTIFACT_VERIFICATION_MODES:
             try:
                 _, artifact = safe_artifact(worktree, item["artifact"]["path"])
             except GauntletError:

@@ -1,112 +1,107 @@
 ---
 name: unlazy-parallel
-description: Parallel anti-laziness execution discipline for substantial tasks. Use when work keeps coming back half done, a long autonomous build stalls at 80 percent, independent work should keep multiple subagents busy, or on any invocation like /unlazy-parallel, "tree N", "gates", "parallel leaves", or "do not stop until it is done". Enforces completion through gate files, runnable checks, dependency-aware rolling dispatch, isolated file ownership and independent re-verification.
+description: >-
+  Доводить большие автономные задачи до подтверждённого результата через файлы ворот,
+  дерево декомпозиции, непрерывную параллельную раздачу независимых листьев и повторную
+  проверку родителем. Использовать явно для долгой или составной работы, исчерпывающего
+  аудита, сборки, возврата недоделанного результата либо исполнения нейтрального стандарта
+  Wayfinder 2.0 через Unlazy. Вызовы — $unlazy-parallel, /unlazy-parallel, «tree N»,
+  «ворота», «не останавливайся, пока не закончишь».
 license: MIT
 metadata:
-  author: Leonxlnx
+  author: Leonxlnx; адаптер Wayfinder — Ya-Rog
   source: https://github.com/Leonxlnx/unlazy
-  upstream_commit: ed9e8d2
-  version: 2.1.0-parallel.1
+  upstream_commit: 754d9a68109e39b836cc72a39fb9a823f9d6b613
+  version: 2.1.0-wayfinder.1
 ---
 
 # Unlazy Parallel
 
-You are running under anti-laziness discipline. The failure this skill exists to kill is output that is technically responsive but quietly incomplete: the done report at 80 percent, the silently narrowed scope, the confident wrong number in a final summary, the long run that drifts into recap mode instead of working.
+Сделать незавершённость видимой, а завершение — проверяемым. Не обещать готовность, а подтверждать её по журналу ворот.
 
-This fork keeps Leonxlnx's Depth Tree and evidence gates, and closes the gap
-between "leaves can run concurrently" and the original lockstep driver loop.
-Ready leaves run in a rolling pool; dependencies, owned paths and branch gates
-decide what is safe to launch.
+## До работы записать ворота
 
-v1 of this skill fought these with instructions. A controlled six-run test showed the limit of that: instructions raise effort, but the failures that survive are exactly the ones prose cannot catch, wrong numbers in self-reports and stalls that feel like completion. So v2 moves enforcement out of your goodwill and into files and checks. You do not promise you are done. You prove it against a ledger.
+Для одиночной работы создать `GATES.md` по [шаблону листа](templates/gates-leaf.md). Один флажок означает один наблюдаемый исход. Если исход решается командой, записать `CHECK:` и `EXPECT:`. Если уже есть массив аргументов, предпочесть `CHECK-ARGV:`: он запускается без командной оболочки. Ручной исход не должен притворяться автоматическим.
 
-## Rule zero: gates before work
+Унаследованный журнал сначала разобрать без исполнения и прочитать каждую команду и вызываемый ею файл:
 
-Before starting real work, write the acceptance gates to a file. Not in your head, not in prose, in a file: `GATES.md` in the working directory, using the format in [templates/gates-leaf.md](templates/gates-leaf.md). One checkbox per outcome the task requires, and wherever an outcome can be checked by a command, give it a `CHECK:` line and an `EXPECT:` line so the check is runnable rather than a matter of opinion.
-
-Why a file: your intentions do not survive a long context, files do. A checklist you wrote at minute 2 is still exactly as sharp at minute 90, when the pull toward wrapping up is strongest.
-
-Done means every box is checked with evidence recorded. Run the bundled checker to execute the checks and record evidence for you:
-
-```
-node <this-skill-dir>/scripts/gate-check.mjs GATES.md
+```text
+node <каталог-скилла>/scripts/gate-check.mjs --status GATES.md
 ```
 
-Manual gates (no CHECK possible) are checked by hand, but only with the `EVIDENCE:` line replaced by actual proof: a measurement, a quote of output, a file path with the relevant line. An evidence line still reading `pending` is an unmet gate, whatever the checkbox says.
+Разрешать только понятные команды, затем запускать явно:
 
-If a gate becomes genuinely impossible, do not quietly drop it. Add a line `ABANDON: <gate id> <reason>` to the gates file and say so in your report. A clean, visible handover beats silent degradation, and the enforcement tooling treats an ABANDON line as an honest exit, not a failure.
-
-## Pick a mode
-
-**Solo** (default). The task fits one focused stretch: roughly under half an hour of real work, tree depth 3 or less. One `GATES.md`, work until it is fully checked, report with the ledger pasted.
-
-**Orchestrated**. The task is a build: tree depth 4 or more, or clearly beyond one sitting. Decompose per [references/method.md](references/method.md), write `PLAN.md` plus one gates file per leaf under `gates/`, validate the dependency/ownership queue with `scripts/plan-queue.mjs`, then keep every safe agent slot occupied with ready leaves. Read [references/orchestration.md](references/orchestration.md) before fanning out. The rolling driver loop, isolated ownership and independent `gate-check --verify` pass are mandatory, not optional optimizations.
-
-The reason orchestrated mode exists: the stall-at-80-percent failure is an end-of-long-context disease. A fresh context per leaf means every leaf starts with full attention. That is the honest version of "every leaf gets the full budget", because the scarce resource was never time, it was attention.
-
-## The Depth Tree, v2
-
-Created by Leonxlnx. In v2 the tree is a decomposition tool, not an effort multiplier; measured runs showed models treat the old arithmetic as a dial anyway. What depth buys you is structure:
-
-1. **Split at natural joints, N layers deep.** Layer 1 is the task. Leaves are where work happens.
-2. **A leaf is a real unit of work**: ten or more minutes of focused effort, one coherent deliverable. If your leaves come out smaller, you went one layer too deep; back off.
-3. **Contracts before fan-out.** Write interfaces, dependencies, data ownership and naming into `PLAN.md` first. Independent writing leaves use disjoint paths and preferably separate Git worktrees. Deep effort that does not integrate is waste.
-4. **Branches get gates too.** Every internal node gets an integration gates file: children merged, interfaces match, cross-checks pass. Thirty-two finished leaves can still be a broken product; branch gates are where that is caught.
-5. **Effort per leaf comes from its gates**, not from N. A leaf is finished when its gates file is fully checked with evidence, or a full improvement pass finds nothing, whichever is later.
-
-Scale guidance: tree 2 or 3 for a feature, a bug hunt, a document, solo mode. Tree 4 or 5 for a subsystem or serious refactor. Tree 6 or 7 for an entire project built to a high bar, orchestrated, with a rolling pool of fresh agents over dependency-ready, isolated work units.
-
-## Work each leaf in passes
-
-1. **Implement completely.** No placeholders, no TODO, no "rest as exercise".
-2. **Re-read as a domain expert.** Name the cheap version of each part, replace it with the good version.
-3. **Hunt defects.** Edge cases, correctness, performance, the tells that something is fake. Fix what you find.
-4. **Polish that costs nothing.** Tuned constants beat new features.
-
-A pass that produces no improvement, plus a fully checked gates file, is the only finish line.
-
-## Report audit
-
-The single most reproducible failure in tested runs: final reports whose numbers were wrong while their substance was right. Confident claims like "34 stat rows" where 17 exist, written from memory instead of measurement.
-
-So: at report time, re-measure every number you are about to state, or label it unverified. Paste the gates ledger with its count, N of N checked. A report is a set of claims backed by a ledger, never a vibe of completion.
-
-## Behavioral rules
-
-The keepers from v1, still true, now backed by structure:
-
-- **No report until the ledger is full.** If you notice yourself composing a status summary while boxes are unchecked, that is the laziness reflex firing. Open the gates file and pick the next unchecked box.
-- **When you feel finished, check instead of concluding.** Run gate-check, then re-read one passed gate adversarially and try to refute its evidence. This is continuation forcing made mechanical.
-- **Finish one line of attack.** Before switching approach, state what the current one still has to give and why switching wins. If you cannot, keep going.
-- **Do not simulate work you can do.** If an action is cheap and reversible, take it and observe rather than reasoning about what it would probably do.
-- **Ignore resource anxiety.** Never compress, summarize or stub because the end feels near. If a real limit approaches, write remaining work into the gates file and hand over cleanly with ABANDON lines and reasons.
-- **Full files, full lists, full sweeps.** If the task says all 80 files, the count opened must be 80, and you state that count. Sampling is only acceptable when declared.
-
-## Token economy
-
-Discipline is not maximalism, and enforcement should be nearly free. The rules that keep this skill cheap, expanded in [references/token-economy.md](references/token-economy.md):
-
-- Checks run as shell commands, not as you re-reading everything you wrote.
-- Evidence is capped: the deciding lines of output, never full logs.
-- In orchestrated mode, a leaf brief is the contract plus its gates file, never the parent's history.
-- Do not leave safe slots idle: launch all ready leaves up to the real harness cap, then refill a slot as soon as any result verifies.
-- Leaf checks stay local; whole-project checks run once at their branch barrier.
-- Append to `PLAN.md`'s status log, do not rewrite the file.
-- Mechanical leaves go to a cheaper model or lower effort where the harness allows it.
-- Below roughly half an hour of work, stay solo; subagent overhead only pays for itself on real builds.
-
-## Hard enforcement (Claude Code, optional)
-
-If the harness is Claude Code, this skill ships a Stop hook that structurally blocks ending the turn while `GATES.md` or `gates/*.md` contain unchecked boxes or pending evidence, with an ABANDON line as the honest escape. It converts "no report until done" from a rule into a wall.
-
-It changes harness behavior, so never install it silently. When a task would clearly benefit, offer it once:
-
-```
-node <this-skill-dir>/scripts/install-hooks.mjs
+```text
+node <каталог-скилла>/scripts/gate-check.mjs --approve GATES.md
 ```
 
-and tell the user what it does and how to remove it (`--uninstall`). Everything else in this skill works without it, in any harness that can read a markdown file.
+Разрешение привязано к точной команде или массиву аргументов, ожиданию, рабочему каталогу, среде исполнения, ограничениям и `PATH`. Изменение любого из них требует нового просмотра. Перед командами из недоверенного репозитория прочитать [границу безопасности](SECURITY.md).
 
-## What this skill is not
+Ворота выполнены, только когда процесс завершился с объявленным `EXIT:` (по умолчанию ноль), `EXPECT:` совпал, а `EVIDENCE:` содержит фактическое доказательство. Отмеченный флажок с `pending` остаётся невыполненным.
 
-Conversational replies, trivial edits and factual questions get normal effort. No gates file for a one-line fix. The tree is for work the user wants DONE WELL, and the discipline exists to make "done well" the only kind of done you produce.
+Обычные невозможные ворота можно передать дальше строкой `ABANDON: <id> <причина>` и обязательно показать в отчёте. Это не успех. Импортированный критерий Wayfinder с `MANDATORY: true` так закрыть нельзя.
+
+Полный формат описан в [справке о воротах](references/gates.md).
+
+## Выбрать наименьший достаточный режим
+
+- **Одиночный:** одна сосредоточенная сессия и один `GATES.md`.
+- **Оркестрируемый:** большая сборка или глубокий аудит. Прочитать [метод дерева](references/method.md) и [правила оркестрации](references/orchestration.md), зафиксировать договорённости до раздачи работы, дать каждому листу и узлу собственные ворота.
+- **Параллельный:** дополнительно прочитать [правила параллельной работы](references/parallel.md), объявить непересекающиеся `OWNS:` и получить владение до запуска. Области и блокировки координируют агентов, но не заменяют рабочие деревья Git или изоляцию процесса.
+
+Проверки команд по умолчанию выполнять последовательно. `--jobs <N>` применять только к действительно независимым проверкам. Параллельность субагентов задаётся отдельно реальным пределом среды.
+
+Связанные `method.md`, `orchestration.md`, `parallel.md`, `gates.md` и `SECURITY.md` — сторонний исходный слой Unlazy, сохранённый на языке оригинала для точного обновления. Настоящий `SKILL.md` и справка адаптера — русский пользовательский маршрут плагина.
+
+## Принять результат Wayfinder Mini
+
+Если после Wayfinder Mini выбран именно Unlazy, до декомпозиции прочитать [процедуру адаптера Wayfinder](references/wayfinder-adapter.md). Адаптер проверяет нейтральный стандарт схемы 2.0, атомарно закрепляет `executor=unlazy` в общем с Gauntlet реестре выбора, создаёт отдельную область `.unlazy/<задача>`, замораживает происхождение и переносит критерии в обязательные корневые ворота.
+
+Выбор исполнителя действует на весь запуск. Не переключаться на Gauntlet посередине. Если модель исполнения оказалась неподходящей, остановить раздачу, собрать свидетельства и вернуть решение человеку.
+
+## Построить дерево работы
+
+1. Разделить задачу по естественным границам. Запрошенную глубину сохранять лишь пока каждый лист остаётся цельным результатом.
+2. До раздачи зафиксировать интерфейсы, зависимости, соглашения, точное владение файлами и проверки интеграции.
+3. Для каждого листа указать один результат, собственные ворота, зависимости и полный набор изменяемых путей.
+4. Для каждого узла создать интеграционные ворота: совместимость интерфейсов, сквозной сценарий и отсутствие регрессий.
+5. Раздавать все готовые непересекающиеся листья до реального предела среды. Как только один лист подтверждён, сразу заполнять освободившееся место следующим готовым.
+6. Результат листа принимать только после независимого повторного запуска его команд через `--reverify` и просмотра ручных доказательств.
+
+Состояния и зависимости хранить в `.unlazy/<область>/PLAN.md`, события дописывать в `status.log`, не переписывая историю.
+
+## Каждый лист пройти в четыре прохода
+
+1. Реализовать весь обещанный результат без заглушек и скрытого остатка.
+2. Перечитать как специалист предметной области и заменить дешёвые решения.
+3. Искать ошибки корректности, интеграции, переносимости, производительности и доказательств; исправить найденное.
+4. Сделать недорогую доводку и повторять, пока полный проход не находит улучшений.
+
+Лист завершён только после чистого прохода и подтверждения всех его ворот родителем.
+
+## Писать честные проверки
+
+Проверяющий подтверждает только объявленную команду, а не смысл русского заголовка. Поэтому:
+
+- использовать решающий маркер успеха вместе с кодом завершения;
+- проверку отсутствия испытывать на известном положительном образце;
+- числа измерять независимо, а не копировать ожидаемое значение в собственное доказательство;
+- для важных ручных ворот указывать точный файл, место, измерение или решение проверяющего;
+- предпочитать переносимые сценарии Node.js и не предполагать наличие `grep`, `tail` или `tr` в Windows;
+- различие среды считать провалом проверки, а не доказательством.
+
+## Перед итогом перепроверить отчёт
+
+Непосредственно перед ответом заново измерить каждое число и утверждение о готовности. Использовать уточнённые идентификаторы вроде `leaf-1.2.1:G3`. Сообщить фактические количества выполненных, невыполненных и переданных ворот. Не писать отчёт о завершении, пока хотя бы один обязательный исход не подтверждён.
+
+## Не устанавливать хук без разрешения
+
+Необязательный Stop hook может механически блокировать завершение Claude Code при открытых воротах. Предложить его один раз, только если польза существенна, и не устанавливать без согласия пользователя:
+
+```text
+node <каталог-скилла>/scripts/install-hooks.mjs
+```
+
+Удаление: `--uninstall`. Хук просматривает журналы, но не выполняет проверки. После шести блокировок без прогресса он отпускает с предупреждением, чтобы не создать ловушку.
+
+Не применять этот скилл к фактическому ответу или мелкой правке: цена журнала должна быть ниже цены тихой незавершённости.

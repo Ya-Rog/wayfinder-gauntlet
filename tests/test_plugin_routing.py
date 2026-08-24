@@ -12,8 +12,10 @@ EXPECTED_SKILLS = {
     "wayfinder-mini",
     "run-gauntlet",
     "unlazy-parallel",
+    "sync-upstreams",
 }
 HEAVY_SKILLS = {"wayfinder-mini", "run-gauntlet", "unlazy-parallel"}
+DEVELOPMENT_ROUTES = EXPECTED_SKILLS - {"choose-development-mode", "sync-upstreams"}
 
 
 def frontmatter_name(path: Path) -> str:
@@ -63,9 +65,14 @@ class PluginRoutingTests(unittest.TestCase):
             / "references"
             / "mode-comparison.md"
         ).read_text(encoding="utf-8")
-        for name in EXPECTED_SKILLS - {"choose-development-mode"}:
+        for name in DEVELOPMENT_ROUTES:
             with self.subTest(skill=name):
                 self.assertIn(f"${name}", router + comparison)
+
+    def test_upstream_sync_is_maintenance_not_execution_route(self):
+        skill = (SKILLS / "sync-upstreams" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("ничего не записывает", skill)
+        self.assertIn("Автоматическое слияние", skill)
 
     def test_unlazy_is_not_a_hidden_gauntlet_backend(self):
         skill = (SKILLS / "unlazy-parallel" / "SKILL.md").read_text(
@@ -76,13 +83,26 @@ class PluginRoutingTests(unittest.TestCase):
             (SKILLS / "unlazy-parallel" / "references" / "wayfinder-gauntlet.md").exists()
         )
 
-    def test_gauntlet_prefers_renamed_validator(self):
+    def test_gauntlet_requires_bundled_mini_validator(self):
         source = (
             SKILLS / "run-gauntlet" / "scripts" / "gauntlet.py"
         ).read_text(encoding="utf-8")
-        new_position = source.index('skills_root / "wayfinder-mini"')
-        compatibility_position = source.index('skills_root / "wayfinder-clarify"')
-        self.assertLess(new_position, compatibility_position)
+        self.assertIn('skills_root / "wayfinder-mini"', source)
+        self.assertNotIn('skills_root / "wayfinder-clarify"', source)
+
+    def test_ci_covers_every_local_execution_and_maintenance_suite(self):
+        workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(
+            encoding="utf-8"
+        )
+        for fragment in (
+            "skills/wayfinder-mini/tests",
+            "skills/run-gauntlet/tests",
+            "skills/sync-upstreams/tests",
+            "npm --prefix skills/unlazy-parallel test",
+            "unittest discover -s tests",
+        ):
+            self.assertIn(fragment, workflow)
+        self.assertNotIn("skills/wayfinder-clarify", workflow)
 
 
 if __name__ == "__main__":

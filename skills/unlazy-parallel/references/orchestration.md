@@ -1,142 +1,95 @@
-# Orchestrated mode: a rolling pool of fresh agents
+# Orchestrated mode
 
-Use this mode for tree depth 4+ or any build clearly beyond one sitting. The
-core insight is unchanged: the stall-at-80-percent failure is an
-end-of-long-context disease. The important correction is that independent
-leaves must not wait for one another. The driver keeps every safe execution
-slot occupied and verifies completed work as soon as it returns.
+Use orchestrated mode when one context cannot hold the task and its verification at full attention. Keep the driver responsible for planning, dispatch, independent verification, integration, and the root report.
 
-## Roles
+## Declare states and paths
 
-- **Driver:** owns the plan, dependency graph, dispatch decisions and final
-  claims. It does not implement ordinary leaves.
-- **Leaf agent:** receives one contract slice, one owned path set and one gates
-  file. It implements only that unit.
-- **Verifier:** the driver or a fresh strong-model agent that re-runs the
-  leaf's checks. A builder's own report is never proof.
-- **Integrator:** applies verified commits in dependency order and runs branch
-  gates. In a small run the driver may integrate; under Gauntlet this is a
-  separate role.
+Use these leaf states only:
 
-## Before fan-out
+- `WAITING`: one or more ids in `Needs` are not yet `VERIFIED`
+- `READY`: dependencies are verified and ownership is available
+- `IN-FLIGHT`: dispatched and not yet independently verified
+- `VERIFIED`: parent re-verification passed and manual gates were reviewed
+- `ABANDONED`: at least one required gate has a recorded handoff; never treat this as full completion
 
-1. Write `PLAN.md` from the template. Fix interfaces, naming, error behavior,
-   file ownership and the dependency graph before dispatch.
-2. Put the machine-readable queue between the `unlazy:queue` markers. Validate
-   it:
+Use `OPEN`, `VERIFIED`, or `ABANDONED` for branches. Store leaf ledgers as `gates/leaf-<id>.md` and integration ledgers as `gates/node-<id>.md`. Do not label a branch path as `leaf-*`.
 
-   ```
-   node <skill-dir>/scripts/plan-queue.mjs validate PLAN.md
+## Driver loop
+
+1. **Plan before fan-out.** Create `.unlazy/<scope>/PLAN.md`, `.unlazy/<scope>/GATES.md`, and one ledger per leaf and branch from the templates. Fix interfaces, naming, toolchain, dependencies, and exact ownership before dispatch.
+2. **Inspect and approve checks.** Run `gate-check --status` on every inherited ledger. Review each `CHECK:`, `EXPECT:`, and `CWD:`, including called scripts. Determine the shell and inherited `PATH`; a new oracle with no exact approval prints its resolved values during a normal run without executing. Use `--approve` only after inspection, and do not treat normal mode as a dry run once approval exists.
+3. **Claim every concurrent leaf.** Run:
+
+   ```text
+   node <skill-dir>/scripts/gate-check.mjs --scope <scope> --leaf leaf-1.2.1 --claim
    ```
 
-3. Give every task exactly one gates file. Leaf gates contain only checks for
-   that leaf. Whole-project checks belong to the nearest branch/root gates and
-   run once after the required children are verified.
-4. Identify foundation work: shared types, interfaces, migrations, design
-   tokens or generated contracts. Foundation tasks run first only where later
-   leaves truly depend on them. Do not serialize unrelated work behind a fake
-   foundation.
-5. Choose the highest useful cap the harness and repository can support. The
-   cap is not a caution dial: ten independent leaves may use ten agents. It is
-   bounded by available agent slots, integration capacity and actual path
-   independence.
+   A refused claim means the split is not safe for concurrent dispatch. Change the plan or run the work sequentially; never bypass the refusal.
+4. **Dispatch ready leaves.** Give each leaf only the shared contract, its exact ownership and dependencies, its own ledger, and the four-pass completion rule. Do not leak unrelated leaf histories.
+5. **Verify each return independently.** Re-run the returned leaf's runnable gates, including already checked gates:
 
-## Isolation and ownership
-
-For a Git repository, use one branch and worktree per writing leaf by default.
-The leaf returns a commit SHA; the integrator applies verified commits in
-dependency order. Worktrees remove accidental cross-agent edits and preserve a
-clean audit trail.
-
-A shared working tree is acceptable only when the harness genuinely shares one
-filesystem, every writing leaf owns disjoint paths, and no tool generates files
-outside those paths. Read-only leaves may always run together.
-
-No two independent tasks may own overlapping paths. Sequentially dependent
-tasks may touch the same path because the dependency creates an ordering.
-Integration tasks may own the composed surface after their children finish.
-Run `plan-queue.mjs validate` after every ownership or dependency change.
-
-## The rolling driver loop
-
-Do not dispatch one leaf and wait in lockstep. Maintain a rolling pool:
-
-1. Ask the queue for ready work:
-
-   ```
-   node <skill-dir>/scripts/plan-queue.mjs ready PLAN.md --cap <free-slots>
+   ```text
+   node <skill-dir>/scripts/gate-check.mjs --root . --cwd . --reverify .unlazy/<scope>/gates/leaf-1.2.1.md
    ```
 
-2. Mark those tasks `running`, record agent/session and branch/worktree in the
-   append-only status log, then dispatch all of them without waiting between
-   launches.
-3. Wait for **any** running task to return, not for the batch in launch order.
-4. Re-run that task's runnable gates from the verifier's environment:
+   `--status` alone is not re-verification. If an approved oracle changed, inspect it and approve the new oracle before continuing. Review manual gates directly and try to refute at least one passed gate.
+6. **Append status and roll forward.** Record the result without rewriting history:
 
-   ```
-   node <skill-dir>/scripts/gate-check.mjs --verify gates/leaf-x.md
+   ```text
+   node <skill-dir>/scripts/gate-check.mjs --scope <scope> --log "leaf-1.2.1 verified"
    ```
 
-   Always name the file. A bare command in a multi-file run is rejected so one
-   leaf cannot accidentally re-run the whole tree.
-5. If verification passes, mark the task `verified`, record its commit/evidence
-   and integrate it when its branch barrier is ready. If it fails, return the
-   exact failed gates to the same leaf or a fresh repair agent. Do not block
-   unrelated running work.
-6. Immediately fill the released slot with newly ready work. A completed leaf
-   can unblock its dependents while other earlier leaves are still running.
-7. When all children of a branch are verified and integrated, run that branch's
-   gates once. The branch then unblocks its parent.
-8. Stop only when root gates pass or every unresolved gate has an explicit
-   `ABANDON` reason in the final report.
+   Mark the leaf `VERIFIED`, promote newly unblocked leaves from `WAITING` to `READY`, and dispatch them without waiting for unrelated in-flight leaves.
+7. **Integrate bottom-up.** Work each `node-*.md` ledger only after all named children return. Reverify the children, then run interface, end-to-end, and regression checks.
+8. **Release and report.** Release all scope leases after final verification. Report only when the root ledger is met. Surface every abandonment and remeasure every reported count.
 
-Pseudo-code:
+## Check concurrency
+
+Gate checks run sequentially by default (`--jobs 1`). This is the easiest transcript to debug and is the compatibility behavior.
+
+Use `--jobs <N>` only when runnable gates are independent and parallel execution reduces wall-clock time:
 
 ```text
-while root not verified:
-  launch ready tasks until pool is full
-  if nothing is running and root is not verified: report graph deadlock
-  result = wait for any running task
-  independently verify result's one gates file
-  integrate verified result at its branch barrier
-  append status; recompute ready tasks
+node <skill-dir>/scripts/gate-check.mjs --root . --cwd . --reverify --jobs 4 .unlazy/<scope>/gates/leaf-1.1.1.md .unlazy/<scope>/gates/leaf-1.1.2.md
 ```
 
-## Leaf brief
+The limit is rolling: start another check when one finishes instead of waiting for a fixed batch. Output and file updates remain deterministic in ledger order. `--jobs` controls command execution, not subagent dispatch and not dependency readiness.
 
-A leaf receives only:
+## Rolling dispatch
 
-- the relevant contract fragment and dependency outputs/commit SHAs;
-- its task description and owned paths;
-- its gates file verbatim;
-- branch/worktree and commands needed to test;
-- the four-pass instruction and the honest `ABANDON` escape.
+Treat dispatch as a loop:
 
-It does not receive the driver's transcript, unrelated gates or the entire
-project history. Fresh context is the resource this mode is buying.
+```text
+while an unverified leaf remains:
+  dispatch each READY leaf whose ownership is claimed
+  wait for the next leaf to return
+  reverify that leaf and review its manual evidence
+  append status and update its declared state
+  promote each WAITING leaf whose Needs are all VERIFIED
+```
+
+Do not invent a dependency during dispatch. Add it to `PLAN.md`, correct the affected states, and record the change. Prefer independent leaves, but do not force independence where an interface must be established first.
 
 ## Verification hierarchy
 
-1. **Leaf self-check:** catches honest incompleteness.
-2. **Independent re-run with `--verify`:** re-executes every runnable gate even
-   if the leaf already checked it. This catches stale or fabricated evidence.
-3. **Branch gates:** catch integration failures and sibling regressions.
-4. **Stop hook (Claude Code, optional):** blocks the driver from ending while
-   ledgers remain unmet.
+1. **Leaf self-check:** catches ordinary incompleteness but remains self-certification.
+2. **Parent `--reverify`:** executes each runnable oracle again instead of trusting old or manually written evidence.
+3. **Branch integration:** catches locally correct children that do not compose.
+4. **Optional Stop hook:** blocks the driver from ending while its resolved pipeline remains unmet. It scans ledgers; it does not execute checks or validate their meaning.
 
-`--status` is an audit of recorded state; it is not independent verification.
-Use `--verify` before accepting a result.
+The parent must use the same required toolchain and declared shell. If the environment differs, record and resolve the mismatch instead of accepting old evidence.
 
-## Model and effort tiering
+## Manual gates
 
-The driver, verifier and integration work stay on the strongest available
-model. A cheaper model or lower effort is allowed only for mechanical leaves
-whose contracts and checks fully determine the result. If no model router is
-available, run every role on the strong model. Cost routing must never weaken
-verification.
+Automation cannot prove every user-facing or judgment-heavy outcome. For each manual gate:
+
+- cite the exact artifact, location, measurement, or reviewer decision
+- review consequences, not only visual polish
+- obtain independent review for high-risk outcomes when feasible
+- keep the gate unmet if evidence is ambiguous
+
+Do not call a leaf `VERIFIED` merely because every runnable gate passed.
 
 ## When not to orchestrate
 
-Below roughly half an hour of real work, subagent setup costs more than the
-attention reset buys. Stay solo with one `GATES.md`. Parallel mode is for real
-independent work, not for manufacturing agent count.
+Stay solo when one focused context can implement and verify the task without hiding independent deliverables. Orchestration has planning and integration overhead; use it for attention isolation, not ceremony.

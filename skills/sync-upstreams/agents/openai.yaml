@@ -1,0 +1,6 @@
+interface:
+  display_name: "Проверка исходных скиллов"
+  short_description: "Находит обновления Wayfinder, Gauntlet и Unlazy"
+  default_prompt: "Используй $sync-upstreams, чтобы безопасно проверить исходные репозитории и объяснить, есть ли значимые обновления."
+policy:
+  allow_implicit_invocation: true

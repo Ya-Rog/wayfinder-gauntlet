@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,8 +11,242 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "gauntlet.py"
+WAYFINDER_SCRIPT = (
+    Path(__file__).resolve().parents[2]
+    / "wayfinder-mini"
+    / "scripts"
+    / "validate_standard.py"
+)
 BEGIN = "<!-- WAYFINDER-MANIFEST:BEGIN -->"
 END = "<!-- WAYFINDER-MANIFEST:END -->"
+
+SPEC = importlib.util.spec_from_file_location("gauntlet_under_test", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+GAUNTLET = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GAUNTLET)
+WAYFINDER_SPEC = importlib.util.spec_from_file_location("wayfinder_under_test", WAYFINDER_SCRIPT)
+assert WAYFINDER_SPEC is not None and WAYFINDER_SPEC.loader is not None
+WAYFINDER = importlib.util.module_from_spec(WAYFINDER_SPEC)
+WAYFINDER_SPEC.loader.exec_module(WAYFINDER)
+
+
+class GauntletPlanAdapterTests(unittest.TestCase):
+    @staticmethod
+    def raw_plan(criterion: dict) -> dict:
+        return {
+            "tests": [],
+            "exclusions": ["Не публиковать"],
+            "stop_conditions": ["Остановиться при пересмотре стандарта"],
+            "criteria": [criterion],
+            "tasks": [{
+                "id": "one",
+                "description": "Сделать результат",
+                "depends_on": [],
+                "criteria": ["C-001"],
+                "allowed_paths": ["result.txt"],
+                "interface_ownership": [],
+                "resource_ownership": [],
+                "tests": [],
+            }],
+        }
+
+    @staticmethod
+    def standard(automation: dict | None = None) -> dict:
+        verification = {
+            "mode": "automated",
+            "procedure": "Запустить проверку",
+            "expected": "Код и вывод совпадают",
+            "environment": "Python 3",
+        }
+        if automation is not None:
+            verification["automation"] = automation
+        return {
+            "criteria": [{
+                "id": "C-001",
+                "polarity": "must_not",
+                "statement": "Ошибка не появляется",
+                "decision_ids": [],
+                "verification": verification,
+            }],
+        }
+
+    @staticmethod
+    def automation() -> dict:
+        return {
+            "argv": [sys.executable, "-c", "print('ГОТОВО')"],
+            "expected_exit_code": 0,
+            "stdout_contains": "ГОТОВО",
+        }
+
+    def test_preserves_neutral_fields_and_uses_frozen_automation(self) -> None:
+        plan = GAUNTLET.validate_plan(
+            self.raw_plan({"id": "C-001", "description": "Ошибка не появляется"}),
+            self.standard(self.automation()),
+        )
+        criterion = plan["criteria"][0]
+        self.assertEqual(criterion["id"], "C-001")
+        self.assertEqual(criterion["statement"], "Ошибка не появляется")
+        self.assertEqual(criterion["polarity"], "must_not")
+        self.assertEqual(criterion["decision_ids"], [])
+        self.assertEqual(criterion["verification"], self.standard(self.automation())["criteria"][0]["verification"])
+        self.assertEqual(criterion["automation"], self.automation())
+
+    def test_accepts_adapter_automation_without_mutating_verification(self) -> None:
+        criterion = {
+            "id": "C-001",
+            "description": "Ошибка не появляется",
+            "automation": self.automation(),
+        }
+        plan = GAUNTLET.validate_plan(self.raw_plan(criterion), self.standard())
+        normalized = plan["criteria"][0]
+        self.assertNotIn("automation", normalized["verification"])
+        self.assertEqual(normalized["automation"], self.automation())
+
+    def test_rejects_missing_or_duplicate_automation(self) -> None:
+        with self.assertRaisesRegex(GAUNTLET.GauntletError, "требует automation"):
+            GAUNTLET.validate_plan(
+                self.raw_plan({"id": "C-001", "description": "Ошибка не появляется"}),
+                self.standard(),
+            )
+        with self.assertRaisesRegex(GAUNTLET.GauntletError, "вторую команду"):
+            GAUNTLET.validate_plan(
+                self.raw_plan({
+                    "id": "C-001",
+                    "description": "Ошибка не появляется",
+                    "automation": self.automation(),
+                }),
+                self.standard(self.automation()),
+            )
+
+    def test_rejects_statement_rewording_and_bad_automation(self) -> None:
+        with self.assertRaisesRegex(GAUNTLET.GauntletError, "не совпадает"):
+            GAUNTLET.validate_plan(
+                self.raw_plan({
+                    "id": "C-001",
+                    "description": "Похожая, но другая формулировка",
+                    "automation": self.automation(),
+                }),
+                self.standard(),
+            )
+        unsafe = self.automation()
+        unsafe["argv"] = "python -m unittest"
+        with self.assertRaisesRegex(GAUNTLET.GauntletError, "массивом"):
+            GAUNTLET.validate_plan(
+                self.raw_plan({
+                    "id": "C-001",
+                    "description": "Ошибка не появляется",
+                    "automation": unsafe,
+                }),
+                self.standard(),
+            )
+
+    def test_executor_choice_is_idempotent_and_rejects_other_executor(self) -> None:
+        contract_sha256 = "a" * 64
+        with tempfile.TemporaryDirectory() as raw_dir:
+            repo = Path(raw_dir)
+            GAUNTLET.claim_executor_choice(repo, contract_sha256, "gauntlet")
+            GAUNTLET.claim_executor_choice(repo, contract_sha256, "gauntlet")
+            choice = json.loads(
+                GAUNTLET.executor_choice_path(repo, contract_sha256).read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(
+                choice,
+                {
+                    "schema_version": 1,
+                    "contract_sha256": contract_sha256,
+                    "executor": "gauntlet",
+                },
+            )
+            with self.assertRaisesRegex(GAUNTLET.GauntletError, "другой исполнитель"):
+                GAUNTLET.claim_executor_choice(repo, contract_sha256, "unlazy")
+
+    def test_executor_choice_rejects_linked_directory_and_file(self) -> None:
+        contract_sha256 = "b" * 64
+        with tempfile.TemporaryDirectory() as raw_dir:
+            root = Path(raw_dir)
+            repo = root / "repo"
+            outside = root / "outside"
+            repo.mkdir()
+            outside.mkdir()
+            try:
+                os.symlink(outside, repo / ".wayfinder-runs", target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"Среда не разрешает символические ссылки: {exc}")
+            with self.assertRaisesRegex(GAUNTLET.GauntletError, "обычным каталогом"):
+                GAUNTLET.claim_executor_choice(repo, contract_sha256, "gauntlet")
+
+        with tempfile.TemporaryDirectory() as raw_dir:
+            root = Path(raw_dir)
+            repo = root / "repo"
+            repo.mkdir()
+            choice = GAUNTLET.executor_choice_path(repo, contract_sha256)
+            choice.parent.mkdir(parents=True)
+            external = root / "external-choice.json"
+            external.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "contract_sha256": contract_sha256,
+                    "executor": "gauntlet",
+                }),
+                encoding="utf-8",
+            )
+            try:
+                os.symlink(external, choice)
+            except OSError as exc:
+                self.skipTest(f"Среда не разрешает символические ссылки: {exc}")
+            with self.assertRaisesRegex(GAUNTLET.GauntletError, "обычным файлом"):
+                GAUNTLET.claim_executor_choice(repo, contract_sha256, "gauntlet")
+
+    def test_executor_choice_requires_exact_json_shape_and_types(self) -> None:
+        contract_sha256 = "c" * 64
+        with tempfile.TemporaryDirectory() as raw_dir:
+            repo = Path(raw_dir)
+            path = GAUNTLET.executor_choice_path(repo, contract_sha256)
+            path.parent.mkdir(parents=True)
+            wrong_type = {
+                "schema_version": True,
+                "contract_sha256": contract_sha256,
+                "executor": "gauntlet",
+            }
+            path.write_text(json.dumps(wrong_type), encoding="utf-8")
+            with self.assertRaisesRegex(GAUNTLET.GauntletError, "Некорректная запись"):
+                GAUNTLET.assert_executor_choice(repo, contract_sha256, "gauntlet")
+
+            with_extra = {
+                "schema_version": 1,
+                "contract_sha256": contract_sha256,
+                "executor": "gauntlet",
+                "extra": "запрещено",
+            }
+            path.write_text(json.dumps(with_extra), encoding="utf-8")
+            with self.assertRaisesRegex(GAUNTLET.GauntletError, "Некорректная запись"):
+                GAUNTLET.assert_executor_choice(repo, contract_sha256, "gauntlet")
+
+            path.write_text(
+                '{"executor":"gauntlet","contract_sha256":"'
+                + contract_sha256
+                + '","schema_version":1}',
+                encoding="utf-8",
+            )
+            GAUNTLET.assert_executor_choice(repo, contract_sha256, "gauntlet")
+
+    def test_automation_checks_exit_code_and_stdout_expectations(self) -> None:
+        automation = {
+            "argv": ["tool"],
+            "expected_exit_code": 7,
+            "stdout_contains": "ГОТОВО",
+            "stdout_regex": r"номер=\d+",
+        }
+        passed = GAUNTLET.automation_checks(
+            {"returncode": 7, "stdout": "ГОТОВО; номер=42"}, automation
+        )
+        self.assertTrue(all(passed.values()))
+        failed = GAUNTLET.automation_checks(
+            {"returncode": 0, "stdout": "другой вывод"}, automation
+        )
+        self.assertFalse(any(failed.values()))
 
 
 class GauntletCliTests(unittest.TestCase):
@@ -54,35 +290,60 @@ class GauntletCliTests(unittest.TestCase):
 
     def standard_manifest(self, verification: dict | None = None) -> dict:
         return {
-            "schema_version": "1.0", "standard_id": "WF-GAUNTLET-001", "revision": "R-001",
-            "confirmed": {"value": True, "revision": "R-001", "by": "Тест", "at": "2026-08-17T17:00:00+05:00"},
-            "source": {"git_sha": None, "dirty": None},
-            "observable_contract": {
-                "public_input_or_action": "Запустить сценарий", "result_shape": "Файл result.txt",
-                "failures": "Ненулевой код", "environment_platforms": "Windows, Linux и macOS",
-                "constraints": "Без оболочки", "recovery": "Повторить на чистом дереве",
+            "schema_version": "2.0", "standard_id": "WF-GAUNTLET-001", "revision": "R-001",
+            "status": "ready",
+            "source": {"git_sha": None, "dirty": None, "working_tree_sha256": None},
+            "contract": {
+                "destination": "Файл result.txt",
+                "in_scope": ["Создать наблюдаемый результат"],
+                "out_of_scope": ["Не публиковать результат"],
+                "constraints": ["Не использовать оболочку"],
+                "failures": ["Проверка не находит файл"],
+                "recovery": ["Повторить на чистом дереве"],
+                "environment": ["Windows, Linux и macOS"],
             },
-            "decisions": [{"id": "D-001", "criterion_ids": ["C-001"]}],
+            "decisions": [{"id": "D-001"}],
             "criteria": [{
-                "id": "C-001", "statement": "Результат наблюдаем", "decision_ids": ["D-001"],
+                "id": "C-001", "polarity": "must", "statement": "Результат наблюдаем",
+                "decision_ids": ["D-001"],
                 "verification": verification or {
-                    "type": "automated_test",
-                    "argv": [sys.executable, "-c", "from pathlib import Path; raise SystemExit(0 if Path('result.txt').is_file() else 1)"],
-                    "procedure": "Проверить файл результата", "expected": "Код завершения 0",
+                    "mode": "automated", "procedure": "Проверить файл результата",
+                    "expected": "Код завершения 0", "environment": "Интеграционное рабочее дерево",
+                    "automation": {
+                        "argv": [sys.executable, "-c", "from pathlib import Path; raise SystemExit(0 if Path('result.txt').is_file() else 1)"],
+                        "expected_exit_code": 0,
+                    },
                 },
             }],
             "blocking_uncertainties": [],
+            "integrity": {"contract_sha256": "0" * 64},
+            "approval": {
+                "value": True, "authority": "human", "by": "Тест",
+                "at": "2026-08-17T17:00:00+05:00", "revision": "R-001",
+                "contract_sha256": "0" * 64,
+            },
         }
 
-    def write_standard(self, manifest: dict | None = None) -> None:
+    def write_standard(self, manifest: dict | None = None, *, approve: bool = True) -> None:
         standard = self.repo / ".wayfinder"
         standard.mkdir(exist_ok=True)
-        (standard / "map.md").write_text("# Карта\n\n### D-001 — Решение\n", encoding="utf-8")
+        map_text = "# Карта\n\n### D-001 — Решение\n"
         value = manifest or self.standard_manifest()
-        (standard / "answer-key.md").write_text(
-            "# Ключ\n\n### C-001 — Результат\n\n" + BEGIN + "\n```json\n"
-            + json.dumps(value, ensure_ascii=False) + "\n```\n" + END + "\n", encoding="utf-8",
+        answer_text = (
+            "# Ключ\n\n### C-001 — Результат наблюдаем\n\n" + BEGIN + "\n```json\n"
+            + json.dumps(value, ensure_ascii=False) + "\n```\n" + END + "\n"
         )
+        _, sealed = WAYFINDER.seal_standard(map_text, answer_text)
+        if approve:
+            _, sealed = WAYFINDER.approve_standard(
+                map_text,
+                sealed,
+                authority="human",
+                approved_by="Тест",
+                approved_at="2026-08-17T17:00:00+05:00",
+            )
+        (standard / "map.md").write_text(map_text, encoding="utf-8")
+        (standard / "answer-key.md").write_text(sealed, encoding="utf-8")
 
     def write_plan(self, tasks: list[dict], criteria: list[dict] | None = None, tests: list[list[str]] | None = None) -> Path:
         plan = {
@@ -119,8 +380,8 @@ class GauntletCliTests(unittest.TestCase):
         return worktree, self.git("rev-parse", "HEAD", cwd=worktree).stdout.strip()
 
     def test_rejects_invalid_or_unconfirmed_standard(self) -> None:
-        manifest = self.standard_manifest(); manifest["confirmed"]["value"] = False
-        self.write_standard(manifest)
+        manifest = self.standard_manifest(); manifest["approval"]["value"] = False
+        self.write_standard(manifest, approve=False)
         self.git("add", ".wayfinder/answer-key.md"); self.git("commit", "-m", "Неподтверждённый стандарт")
         result = self.cli("init", "--run-id", "invalid", "--plan", str(self.write_plan([self.task("one")])), ok=False)
         self.assertIn("невалиден", result.stderr)
@@ -137,6 +398,41 @@ class GauntletCliTests(unittest.TestCase):
         )
         result = self.cli("init", "--run-id", "substitution", "--plan", str(plan), ok=False)
         self.assertIn("не совпадает с замороженным statement", result.stderr)
+
+    def test_init_adapts_automation_without_rewriting_neutral_standard(self) -> None:
+        standard = self.standard_manifest()
+        standard["criteria"][0]["polarity"] = "must_not"
+        standard["criteria"][0]["decision_ids"] = []
+        standard["criteria"][0]["verification"].pop("automation")
+        self.write_standard(standard)
+        self.git("add", ".wayfinder/answer-key.md")
+        self.git("commit", "-m", "Нейтральная проверка без команды")
+        automation = {
+            "argv": [sys.executable, "-c", "print('наблюдение')"],
+            "expected_exit_code": 0,
+            "stdout_contains": "наблюдение",
+        }
+        plan = self.write_plan(
+            [self.task("one")],
+            [{
+                "id": "C-001",
+                "description": "Результат наблюдаем",
+                "automation": automation,
+            }],
+        )
+        self.cli("init", "--run-id", "adapter", "--plan", str(plan))
+        run = self.manifest("adapter")
+        criterion = run["standard_criteria"][0]
+        self.assertEqual(criterion["polarity"], "must_not")
+        self.assertEqual(criterion["decision_ids"], [])
+        self.assertNotIn("automation", criterion["verification"])
+        self.assertEqual(criterion["automation"], automation)
+        sealed, error = WAYFINDER.extract_manifest(
+            (self.repo / ".wayfinder" / "answer-key.md").read_text(encoding="utf-8")
+        )
+        self.assertIsNone(error)
+        assert sealed is not None
+        self.assertEqual(run["contract_sha256"], sealed["approval"]["contract_sha256"])
 
     def test_rejects_cycle_and_parallel_overlap(self) -> None:
         cycle = self.write_plan([self.task("a", depends_on=["b"]), self.task("b", depends_on=["a"])])
@@ -257,7 +553,12 @@ class GauntletCliTests(unittest.TestCase):
         self.assertTrue(evidence["valid"])
 
     def test_manual_evidence_requires_real_artifact(self) -> None:
-        self.write_standard(self.standard_manifest({"type": "artifact_inspection", "procedure": "Осмотреть", "expected": "Файл существует"}))
+        self.write_standard(self.standard_manifest({
+            "mode": "inspection",
+            "procedure": "Осмотреть",
+            "expected": "Файл существует",
+            "environment": "Интеграционное рабочее дерево",
+        }))
         self.git("add", ".wayfinder/answer-key.md"); self.git("commit", "-m", "Ручной критерий")
         _, sha = self.prepare_candidate("artifact"); self.advance_to_integrated("artifact", sha, "review-a")
         missing = self.cli("evidence-record", "--run-id", "artifact", "--criterion", "C-001", "--recorded-by", "critic", "--critic-session", "artifact-a", ok=False)

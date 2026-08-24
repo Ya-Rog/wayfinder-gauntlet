@@ -1,7 +1,7 @@
 {
   "name": "wayfinder-gauntlet",
-  "version": "0.2.0",
-  "description": "Плагин выбора и выполнения проверяемой разработки: от соразмерной проверки до Unlazy Parallel и Wayfinder Mini с Gauntlet.",
+  "version": "0.3.0+codex.20260824084703",
+  "description": "\u041f\u043b\u0430\u0433\u0438\u043d \u043f\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c\u043e\u0439 \u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u043a\u0438: \u043d\u0435\u0439\u0442\u0440\u0430\u043b\u044c\u043d\u044b\u0439 Wayfinder Mini, \u0432\u044b\u0431\u043e\u0440 Gauntlet \u0438\u043b\u0438 Unlazy Parallel \u0438 \u043a\u043e\u043d\u0442\u0440\u043e\u043b\u0438\u0440\u0443\u0435\u043c\u044b\u0435 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f.",
   "author": {
     "name": "Ya-Rog",
     "url": "https://github.com/Ya-Rog"
@@ -9,19 +9,28 @@
   "homepage": "https://github.com/Ya-Rog/wayfinder-gauntlet",
   "repository": "https://github.com/Ya-Rog/wayfinder-gauntlet",
   "license": "MIT",
-  "keywords": ["agent-skills", "verification", "multi-agent", "wayfinder", "gauntlet", "unlazy"],
+  "keywords": [
+    "agent-skills",
+    "verification",
+    "multi-agent",
+    "wayfinder",
+    "gauntlet",
+    "unlazy"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Wayfinder Gauntlet",
-    "shortDescription": "Выбор режима и проверяемая многоагентная разработка",
-    "longDescription": "Помогает выбрать между проверяемой разработкой, самостоятельным Unlazy Parallel и строгой связкой Wayfinder Mini с Gauntlet, а затем выполнить выбранный процесс с понятными гарантиями.",
+    "shortDescription": "\u0412\u044b\u0431\u043e\u0440 \u0440\u0435\u0436\u0438\u043c\u0430 \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c\u0430\u044f \u043c\u043d\u043e\u0433\u043e\u0430\u0433\u0435\u043d\u0442\u043d\u0430\u044f \u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u043a\u0430",
+    "longDescription": "\u041f\u043e\u043c\u043e\u0433\u0430\u0435\u0442 \u0441\u0444\u043e\u0440\u043c\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043d\u0435\u0439\u0442\u0440\u0430\u043b\u044c\u043d\u044b\u0439 \u0441\u0442\u0430\u043d\u0434\u0430\u0440\u0442 \u0441\u043b\u043e\u0436\u043d\u043e\u0439 \u0437\u0430\u0434\u0430\u0447\u0438, \u043e\u0434\u0438\u043d \u0440\u0430\u0437 \u0432\u044b\u0431\u0440\u0430\u0442\u044c Unlazy Parallel \u0438\u043b\u0438 Gauntlet, \u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0439 \u043f\u0440\u043e\u0446\u0435\u0441\u0441 \u0441 \u043f\u043e\u043d\u044f\u0442\u043d\u044b\u043c\u0438 \u0433\u0430\u0440\u0430\u043d\u0442\u0438\u044f\u043c\u0438 \u0438 \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e \u043e\u0442\u0441\u043b\u0435\u0436\u0438\u0432\u0430\u0442\u044c \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0445 \u043f\u0440\u043e\u0435\u043a\u0442\u043e\u0432.",
     "developerName": "Ya-Rog",
     "category": "Productivity",
-    "capabilities": ["Write"],
+    "capabilities": [
+      "Write"
+    ],
     "defaultPrompt": [
-      "Помоги выбрать режим разработки для этой задачи.",
-      "Сравни Unlazy Parallel и Wayfinder Mini с Gauntlet.",
-      "Запусти строгую реализацию по подтверждённому стандарту."
+      "\u041f\u043e\u043c\u043e\u0433\u0438 \u0432\u044b\u0431\u0440\u0430\u0442\u044c \u0440\u0435\u0436\u0438\u043c \u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u043a\u0438 \u0434\u043b\u044f \u044d\u0442\u043e\u0439 \u0437\u0430\u0434\u0430\u0447\u0438.",
+      "\u0421\u0444\u043e\u0440\u043c\u0438\u0440\u0443\u0439 Wayfinder Mini \u0438 \u0441\u0440\u0430\u0432\u043d\u0438 \u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0443 \u0432 Unlazy Parallel \u0438 Gauntlet.",
+      "\u0417\u0430\u043f\u0443\u0441\u0442\u0438 \u0441\u0442\u0440\u043e\u0433\u0443\u044e \u0440\u0435\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044e \u043f\u043e \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0451\u043d\u043d\u043e\u043c\u0443 \u0441\u0442\u0430\u043d\u0434\u0430\u0440\u0442\u0443."
     ]
   }
 }
