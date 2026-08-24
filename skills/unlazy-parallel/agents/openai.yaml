@@ -1,6 +1,6 @@
 interface:
   display_name: "Unlazy Parallel"
   short_description: "Завершать большие задачи через проверяемые ворота"
-  default_prompt: "Используй $unlazy-parallel, чтобы выполнить эту большую задачу до подтверждённого результата."
+  default_prompt: "Используй $wayfinder-gauntlet:unlazy-parallel, чтобы выполнить эту большую задачу до подтверждённого результата."
 policy:
   allow_implicit_invocation: false

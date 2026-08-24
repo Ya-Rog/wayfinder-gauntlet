@@ -67,7 +67,7 @@ class PluginRoutingTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for name in DEVELOPMENT_ROUTES:
             with self.subTest(skill=name):
-                self.assertIn(f"${name}", router + comparison)
+                self.assertIn(f"$wayfinder-gauntlet:{name}", router + comparison)
 
     def test_upstream_sync_is_maintenance_not_execution_route(self):
         skill = (SKILLS / "sync-upstreams" / "SKILL.md").read_text(encoding="utf-8")
@@ -103,6 +103,23 @@ class PluginRoutingTests(unittest.TestCase):
         ):
             self.assertIn(fragment, workflow)
         self.assertNotIn("skills/wayfinder-clarify", workflow)
+
+    def test_public_commands_use_plugin_namespace(self):
+        files = [
+            ROOT / "README.md",
+            ROOT / "docs" / "usage.md",
+            SKILLS / "choose-development-mode" / "SKILL.md",
+            SKILLS / "choose-development-mode" / "references" / "mode-comparison.md",
+            SKILLS / "verified-development" / "SKILL.md",
+        ]
+        short_names = (
+            "choose-development-mode", "verified-development", "wayfinder-mini",
+            "run-gauntlet", "unlazy-parallel", "sync-upstreams",
+        )
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for name in short_names:
+                self.assertNotIn(f"${name}", text, str(path))
 
 
 if __name__ == "__main__":

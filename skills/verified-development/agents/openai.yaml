@@ -1,7 +1,7 @@
 interface:
   display_name: "Проверяемая разработка"
   short_description: "Точность и доказательства без тяжёлого процесса"
-  default_prompt: "Используй $verified-development для важной задачи: выбери соразмерный контроль, зафиксируй приёмку и докажи результат."
+  default_prompt: "Используй $wayfinder-gauntlet:verified-development для важной задачи: выбери соразмерный контроль, зафиксируй приёмку и докажи результат."
 
 policy:
   allow_implicit_invocation: true

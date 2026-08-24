@@ -58,7 +58,7 @@ Wayfinder Mini перед Unlazy нужен, если сама задача ту
 
 После ответа дать точную команду:
 
-- `$unlazy-parallel` — самостоятельная работа;
-- `$wayfinder-mini`, затем после одобрения один из `$unlazy-parallel` или `$run-gauntlet`;
-- `$run-gauntlet` — если стандарт уже одобрен;
-- `$verified-development` — если тяжёлый режим не окупается.
+- `$wayfinder-gauntlet:unlazy-parallel` — самостоятельная работа;
+- `$wayfinder-gauntlet:wayfinder-mini`, затем после одобрения один из `$wayfinder-gauntlet:unlazy-parallel` или `$wayfinder-gauntlet:run-gauntlet`;
+- `$wayfinder-gauntlet:run-gauntlet` — если стандарт уже одобрен;
+- `$wayfinder-gauntlet:verified-development` — если тяжёлый режим не окупается.

@@ -55,12 +55,12 @@ class PublicDocumentationTests(unittest.TestCase):
     def test_usage_documents_all_invocation_forms(self):
         usage = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
         for invocation in (
-            "$choose-development-mode",
-            "$verified-development",
-            "$wayfinder-mini",
-            "$run-gauntlet",
-            "$unlazy-parallel",
-            "$sync-upstreams",
+            "$wayfinder-gauntlet:choose-development-mode",
+            "$wayfinder-gauntlet:verified-development",
+            "$wayfinder-gauntlet:wayfinder-mini",
+            "$wayfinder-gauntlet:run-gauntlet",
+            "$wayfinder-gauntlet:unlazy-parallel",
+            "$wayfinder-gauntlet:sync-upstreams",
             "/skills",
         ):
             with self.subTest(invocation=invocation):
