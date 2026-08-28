@@ -58,6 +58,7 @@ class PluginRoutingTests(unittest.TestCase):
             self.assertIn(invocation, skill)
         self.assertIn("До обследования и первого вопроса", skill)
         self.assertIn("contract_sha256", skill)
+        self.assertIn("одну рекомендуемую развилку", skill)
         self.assertIn("не переключать живой запуск", skill)
 
     def test_mini_accepts_natural_confirmation_after_exact_summary(self):
