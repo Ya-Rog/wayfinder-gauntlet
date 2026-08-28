@@ -114,7 +114,7 @@
 ```text
 python -m unittest discover -s tests -p "test_*.py"
 python -m unittest discover -s skills/wayfinder-mini/tests -p "test_*.py"
-python -m unittest discover -s skills/sync-upstreams/tests -p "test_*.py"
+python -m unittest discover -s skills/check-source-updates/tests -p "test_*.py"
 python -m unittest discover -s skills/run-gauntlet/tests -p "test_*.py"
 npm --prefix skills/unlazy-parallel test
 ```
@@ -125,7 +125,7 @@ npm --prefix skills/unlazy-parallel test
 
 `tests/test_plugin_routing.py` проверяет архитектурные границы упаковки:
 
-- в плагине присутствуют только заявленные скиллы, включая отдельный `sync-upstreams`;
+- в плагине присутствуют ровно четыре заявленных скилла, включая отдельный `check-source-updates`;
 - оригинальный Wayfinder не включён;
 - имена скиллов совпадают с каталогами;
 - тяжёлые режимы требуют явного вызова, а маршрутизатор доступен автоматически;

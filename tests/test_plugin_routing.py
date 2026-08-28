@@ -7,15 +7,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 EXPECTED_SKILLS = {
-    "choose-development-mode",
-    "verified-development",
     "wayfinder-mini",
     "run-gauntlet",
     "unlazy-parallel",
-    "sync-upstreams",
+    "check-source-updates",
 }
 HEAVY_SKILLS = {"wayfinder-mini", "run-gauntlet", "unlazy-parallel"}
-DEVELOPMENT_ROUTES = EXPECTED_SKILLS - {"choose-development-mode", "sync-upstreams"}
 
 
 def frontmatter_name(path: Path) -> str:
@@ -43,36 +40,38 @@ class PluginRoutingTests(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertEqual(frontmatter_name(SKILLS / name / "SKILL.md"), name)
 
-    def test_heavy_modes_require_explicit_invocation(self):
-        for name in HEAVY_SKILLS:
+    def test_all_modes_require_explicit_invocation(self):
+        for name in EXPECTED_SKILLS:
             with self.subTest(skill=name):
                 config = (SKILLS / name / "agents" / "openai.yaml").read_text(
                     encoding="utf-8"
                 )
                 self.assertIn("allow_implicit_invocation: false", config)
-        router = (
-            SKILLS / "choose-development-mode" / "agents" / "openai.yaml"
-        ).read_text(encoding="utf-8")
-        self.assertIn("allow_implicit_invocation: true", router)
-
-    def test_router_covers_every_available_route(self):
-        router = (SKILLS / "choose-development-mode" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        comparison = (
-            SKILLS
-            / "choose-development-mode"
-            / "references"
-            / "mode-comparison.md"
-        ).read_text(encoding="utf-8")
-        for name in DEVELOPMENT_ROUTES:
-            with self.subTest(skill=name):
-                self.assertIn(f"$wayfinder-gauntlet:{name}", router + comparison)
-
     def test_upstream_sync_is_maintenance_not_execution_route(self):
-        skill = (SKILLS / "sync-upstreams" / "SKILL.md").read_text(encoding="utf-8")
+        skill = (SKILLS / "check-source-updates" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("ничего не записывает", skill)
         self.assertIn("Автоматическое слияние", skill)
+
+    def test_mini_routes_before_interview_and_locks_executor(self):
+        skill = (SKILLS / "wayfinder-mini" / "SKILL.md").read_text(encoding="utf-8")
+        for invocation in ("$grill-me", "$research", "$wayfinder"):
+            self.assertIn(invocation, skill)
+        self.assertIn("До обследования и первого вопроса", skill)
+        self.assertIn("contract_sha256", skill)
+        self.assertIn("не переключать живой запуск", skill)
+
+    def test_mini_accepts_natural_confirmation_after_exact_summary(self):
+        skill = (SKILLS / "wayfinder-mini" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("непосредственный", skill)
+        self.assertIn("перепечатывал", skill)
+
+    def test_mini_blocks_open_questions_and_covers_recovery_surface(self):
+        skill = (SKILLS / "wayfinder-mini" / "SKILL.md").read_text(encoding="utf-8")
+        for fragment in (
+            "нерешённый вопрос", "отмену", "повторные действия", "жизненный цикл данных",
+            "восстановление", "ограничения", "признаки",
+        ):
+            self.assertIn(fragment, skill)
 
     def test_unlazy_is_not_a_hidden_gauntlet_backend(self):
         skill = (SKILLS / "unlazy-parallel" / "SKILL.md").read_text(
@@ -97,7 +96,7 @@ class PluginRoutingTests(unittest.TestCase):
         for fragment in (
             "skills/wayfinder-mini/tests",
             "skills/run-gauntlet/tests",
-            "skills/sync-upstreams/tests",
+            "skills/check-source-updates/tests",
             "npm --prefix skills/unlazy-parallel test",
             "unittest discover -s tests",
         ):
@@ -108,13 +107,9 @@ class PluginRoutingTests(unittest.TestCase):
         files = [
             ROOT / "README.md",
             ROOT / "docs" / "usage.md",
-            SKILLS / "choose-development-mode" / "SKILL.md",
-            SKILLS / "choose-development-mode" / "references" / "mode-comparison.md",
-            SKILLS / "verified-development" / "SKILL.md",
         ]
         short_names = (
-            "choose-development-mode", "verified-development", "wayfinder-mini",
-            "run-gauntlet", "unlazy-parallel", "sync-upstreams",
+            "wayfinder-mini", "run-gauntlet", "unlazy-parallel", "check-source-updates",
         )
         for path in files:
             text = path.read_text(encoding="utf-8")

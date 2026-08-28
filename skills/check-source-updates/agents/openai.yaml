@@ -1,0 +1,6 @@
+interface:
+  display_name: "Проверка исходных скиллов"
+  short_description: "Находит обновления Wayfinder, Gauntlet и Unlazy"
+  default_prompt: "Используй $wayfinder-gauntlet:check-source-updates, чтобы только проверить исходные репозитории и подготовить отчёт; ничего не обновляй."
+policy:
+  allow_implicit_invocation: false

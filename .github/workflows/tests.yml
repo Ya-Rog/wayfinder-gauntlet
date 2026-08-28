@@ -29,7 +29,7 @@ jobs:
       - name: Проверить Gauntlet
         run: python -m unittest discover -s skills/run-gauntlet/tests -p "test_*.py" -v
       - name: Проверить контролируемые обновления
-        run: python -m unittest discover -s skills/sync-upstreams/tests -p "test_*.py" -v
+        run: python -m unittest discover -s skills/check-source-updates/tests -p "test_*.py" -v
       - name: Проверить Unlazy и адаптер Wayfinder
         run: npm --prefix skills/unlazy-parallel test
       - name: Проверить упаковку, маршрутизацию и публичную документацию
