@@ -66,6 +66,17 @@ class PluginRoutingTests(unittest.TestCase):
         self.assertIn("непосредственный", skill)
         self.assertIn("перепечатывал", skill)
 
+    def test_mini_is_compact_by_output_not_by_implementation_size(self):
+        skill = (SKILLS / "wayfinder-mini" / "SKILL.md").read_text(encoding="utf-8")
+        schema = (SKILLS / "wayfinder-mini" / "references" / "standard-schema.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for text in (skill, schema, readme):
+            self.assertIn("крупн", text)
+            self.assertIn("контракт", text)
+        self.assertIn("внешн", skill)
+        self.assertNotIn("односеансовым постановочным", schema)
+        self.assertNotIn("односеансовая двухфайловая", readme)
+
     def test_mini_blocks_open_questions_and_covers_recovery_surface(self):
         skill = (SKILLS / "wayfinder-mini" / "SKILL.md").read_text(encoding="utf-8")
         for fragment in (
